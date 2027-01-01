@@ -1,3 +1,13 @@
+# kernel-v24 (2027-01-01): migrate small_module.zip's sepolicy.rule into the
+# built-in BakaSU 4.9 port patch. apply_kernelsu_rules() now adds:
+#   type adbroot domain
+#   allow fsck_untrusted fsck_untrusted capability sys_admin
+#   allow shell su process transition
+# The old module's VOLUME-UP prompt is gone, so the adb-root transition rule
+# is always built in. No module install is needed: the live policy gets these
+# rules at every boot, while the v23 backup-policy deny still hides shell->su
+# from apps.
+#
 # kernel-v23 (2027-01-01): with "SELinux hide" on, apps are told that the ROM
 # has no shell->su transition and no adbroot domain (DirtySepolicy "AOSP su in
 # user build" / "adb_root"). Only the answers to apps change, not live policy.
@@ -472,6 +482,19 @@ jobs:
                        }
                    }
                }
+          @@ -288,6 +292,11 @@ void apply_kernelsu_rules()
+               // restored from https://github.com/tiann/KernelSU/pull/3031
+               ksu_allow(db, "init", "adb_data_file", "file", ALL);
+               ksu_allow(db, "init", "adb_data_file", "dir", ALL); // #1289
+           
+          +    // Migrated from small_module (sepolicy.rule): built in so no module is needed.
+          +    ksu_type(db, "adbroot", "domain");
+          +    ksu_allow(db, "fsck_untrusted", "fsck_untrusted", "capability", "sys_admin");
+          +    ksu_allow(db, "shell", "su", "process", "transition");
+          +
+               // copied from Magisk rules
+               // suRights
+               ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "dir", "search");
           diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
           index ac798e8d..c84bc3cb 100644
           --- a/kernel/supercall/dispatch.c
@@ -583,6 +606,9 @@ jobs:
           echo "BAKASU_USED=$used" >> "$GITHUB_ENV"
           grep -q "ksu_handle_selinux_setprocattr(struct task_struct" BakaSU/kernel/feature/selinux_hide/selinux_hide_auto.c || { echo "ERROR: 4-arg SELinux hook missing" >&2; exit 1; }
           grep -q "config KSU_SUSFS_PRIORITY_UID_FILTER" BakaSU/kernel/Kconfig || { echo "ERROR: PRIORITY_UID_FILTER missing from driver Kconfig" >&2; exit 1; }
+          grep -q 'ksu_type(db, "adbroot", "domain")' BakaSU/kernel/selinux/rules.c || { echo "ERROR: small_module adbroot rule missing" >&2; exit 1; }
+          grep -q 'ksu_allow(db, "fsck_untrusted", "fsck_untrusted", "capability", "sys_admin")' BakaSU/kernel/selinux/rules.c || { echo "ERROR: small_module fsck_untrusted rule missing" >&2; exit 1; }
+          grep -q 'ksu_allow(db, "shell", "su", "process", "transition")' BakaSU/kernel/selinux/rules.c || { echo "ERROR: small_module shell->su rule missing" >&2; exit 1; }
           ln -s ../BakaSU/kernel drivers/kernelsu
           test -f drivers/kernelsu/Kconfig || { echo "ERROR: driver Kconfig not linked" >&2; exit 1; }
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
