@@ -1,3 +1,9 @@
+# kernel-v22-bakasu-newest (2027-01-01): BakaSU is no longer pinned to
+# 516d3e87. Each run takes the newest dev commit (input bakasu=latest) and
+# falls back to the last tested commit if the port patch does not apply or
+# the kernel does not compile. A newer commit that compiles is NOT tested on
+# a device. The three old driver patches are replaced by one port patch.
+#
 # kernel-v21-bakasu-susfs240-lowram (2026-12-31): cleanup + real 2GB tuning.
 # - 2GB LMK: Android's lmkd rewrites lowmemorykiller minfree/adj at boot, so
 #   the kernel defaults alone do not stick. A second artifact,
@@ -187,6 +193,14 @@ on:
         options:
           - enabled
           - disabled
+      bakasu:
+        description: 'BakaSU version (latest falls back to the tested commit)'
+        type: choice
+        required: true
+        default: 'latest'
+        options:
+          - latest
+          - tested
   push:
     branches:
       - ArcticFox
@@ -215,455 +229,47 @@ jobs:
       - name: Checkout kernel source
         uses: actions/checkout@v4
 
-      - name: Fetch BakaSU driver (pinned 516d3e87) + 3 chorusfruit patches
+      - name: Fetch BakaSU driver (newest, with tested fallback) + 4.9 port patch
+        env:
+          BAKASU_CHOICE: ${{ inputs.bakasu || 'latest' }}
         run: |
-          # SUSFS v2.4.0 note: the upstream driver-side patch
-          # (0002-SUSFS-v2.4.0-driver-KernelSU-Next-legacy.patch) is NOT
-          # applied. BakaSU 516d3e87 + these three chorusfruit patches
-          # already implement every SUSFS command/hook that 0002 adds
-          # (SHOW_VERSION/VARIANT/ENABLED_FEATURES, AVC log spoofing,
-          # setuid/umount hooks, priority UID filter); only the
-          # susfs_compat.mk SUSFS_VERSION gate below is bumped to v2.4.0.
-          # BakaSU driver, pinned to the commit chorusfruit reviewed
-          # (check-bakasu-4.9.py passes locally on this exact commit).
-          # Do NOT use setup.sh (it would clone upstream main).
-          git clone --quiet https://github.com/Baka-SU/BakaSU.git BakaSU
-          cd BakaSU
-          git checkout -q 516d3e87fbc986ccefdde2c2765f1700612441a9
-          test "$(git rev-parse HEAD)" = "516d3e87fbc986ccefdde2c2765f1700612441a9" || { echo "ERROR: BakaSU HEAD is not the pinned commit" >&2; exit 1; }
-          git log --oneline -1
-          cd ..
-          # --- driver patches (chorusfruit, embedded) ---
-          cat > /tmp/bakasu-selinux-4.9.patch <<'SELINUXEOF'
-          # BakaSU Linux 4.9 adaptation.
-          # Base: c0c96a4087285ff82d71003d4186629de1c46b3c.
-          # Applies to the reviewed Lineage ARM64 SUSFS inline/automatic SELinux port.
-
-          diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-          index 91b54ef..79e32a0 100644
-          --- a/kernel/feature/selinux_hide.c
-          +++ b/kernel/feature/selinux_hide.c
-          @@ -56,6 +56,8 @@ static DEFINE_MUTEX(selinux_hide_mutex);
-           __maybe_static bool ksu_selinux_hide_enabled __read_mostly = false;
-           // remove static in susfs
-           __maybe_static bool ksu_selinux_hide_running __read_mostly = false;
-          +/* A failed restore can leave callbacks using the backup policy. */
-          +static bool ksu_selinux_hide_cleanup_pending;
+          # KNOWN_GOOD is the newest BakaSU commit this port was compiled
+          # against (2027-01-01). "latest" applies the port on top of the dev
+          # branch with a 3-way merge and falls back to KNOWN_GOOD if it does
+          # not apply (the Build step also falls back if it does not compile).
+          # New SUSFS UID filter commands are left out: the in-tree SUSFS is
+          # v2.4.0 and does not have them.
+          KNOWN_GOOD=e2a78aaaa089afe856797f5606aef766834a5ef3
+          cat > /tmp/bakasu-port-4.9.patch <<'PORTEOF'
+          diff --git a/kernel/Kconfig b/kernel/Kconfig
+          index 702e7f6f..cce41d97 100644
+          --- a/kernel/Kconfig
+          +++ b/kernel/Kconfig
+          @@ -217,6 +217,13 @@ config KSU_SUSFS_OPEN_REDIRECT
+                   - Please be reminded that process with open access to the target and redirected path can be detected.
+                   - Effective only on processes with uid < 2000.
            
-           #ifdef KSU_COMPAT_USE_STATIC_KEY
-           // We should talk to you, susfs
-          @@ -118,55 +120,17 @@ static __nocfi void ksu_security_compute_av_user(struct policydb *policydb, stru
-                                                           struct context *tcontext, u16 tclass, struct av_decision *avd,
-                                                           struct extended_perms *xperms) = NULL;
-           #else
-          -    // mostly 4.14-
-          -    struct sidtab* sidtab_ptr;
-          +    struct sidtab *sidtab_ptr;
-           
-          -    // compat wrapper
-          -    static void (*legacy_security_dump_masked_av_fn)(struct context *scontext, struct context *tcontext,
-          -                                            u16 tclass, u32 permissions, const char *reason) = NULL;
-          -    #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 3, 0) || defined(KSU_COMPAT_HAS_EXTENDED_PERMS)
-          -        // extended_perms add in 4.3
-          -        static void (*legacy_context_struct_compute_av_fn)(struct context *scontext,
-          -                                                    struct context *tcontext, u16 tclass, struct av_decision *avd,
-          -                                                    struct extended_perms *xperms) = NULL;
-          -
-          -        static void ksu_context_struct_compute_av_fn(struct policydb *policydb, struct context *scontext,
-          -                                                    struct context *tcontext, u16 tclass, struct av_decision *avd,
-          -                                                    struct extended_perms *xperms)
-          -        {
-          -            if (legacy_context_struct_compute_av_fn) {
-          -                legacy_context_struct_compute_av_fn(scontext, tcontext, tclass, avd, xperms);
-          -            }
-          -        }
-          -    #else
-          -        struct extended_perms {
-          -            /* I am a placeholder, I just want to make the compiler happy */   
-          -        }
-          -        static void (*legacy_context_struct_compute_av_fn)(struct context *scontext,
-          -                                                    struct context *tcontext, u16 tclass, struct av_decision *avd) = NULL;
-          -
-          -        static void ksu_context_struct_compute_av_fn(struct policydb *policydb, struct context *scontext,
-          -                                                    struct context *tcontext, u16 tclass, struct av_decision *avd,
-          -                                                    struct extended_perms *xperms)
-          -        {
-          -            if (legacy_security_dump_masked_av_fn) {
-          -                legacy_security_dump_masked_av_fn(scontext, tcontext, tclass, avd);
-          -            }
-          -        }
-          -    #endif
-          -    static void ksu_security_dump_masked_av(struct policydb *policydb, struct context *scontext, struct context *tcontext,
-          -                                            u16 tclass, u32 permissions, const char *reason)
-          -    {
-          -        if (legacy_security_dump_masked_av_fn) {
-          -            legacy_security_dump_masked_av_fn(scontext, tcontext, tclass, permissions, reason);
-          -        }
-          -    }
-          -
-          -    static void (*security_dump_masked_av_fn)(struct policydb *policydb, struct context *scontext, struct context *tcontext,
-          -                                            u16 tclass, u32 permissions, const char *reason) = ksu_security_dump_masked_av;
-          +    /* The legacy helpers use the live global policydb. Backup decisions
-          +     * must use the policy-aware fallback; its optional audit dump is omitted.
-          +     */
-          +    static void (*security_dump_masked_av_fn)(struct policydb *policydb, struct context *scontext,
-          +                                            struct context *tcontext, u16 tclass, u32 permissions,
-          +                                            const char *reason) = NULL;
-               static void (*context_struct_compute_av_fn)(struct policydb *policydb, struct context *scontext,
-                                                           struct context *tcontext, u16 tclass, struct av_decision *avd,
-          -                                                struct extended_perms *xperms) = ksu_context_struct_compute_av_fn;
-          +                                                struct extended_perms *xperms) = NULL;
-           #endif
-           // clang-format on
-           
-          @@ -462,6 +426,11 @@ int __nocfi ksu_handle_selinux_setprocattr(const char *name, void *value, size_t
-           int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, void *value, size_t size)
-           #endif
-           {
-          +#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0) && !defined(KSU_COMPAT_SETPROCATTR_USE_NEW_PROTOTYPE)
-          +    /* Preserve the legacy SELinux check before inspecting the requested attr. */
-          +    if (current != p)
-          +        return -EACCES;
-          +#endif
-           #ifndef KSU_COMPAT_HAS_SUSFS_FEATURE_SELINUX_HIDE
-               if (likely(ksu_get_uid_t(current_uid()) < 10000)) {
-                   goto call_orig;
-          @@ -590,10 +559,10 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
-               return ret;
-           }
-           
-          -static void hook_selinux_status_open()
-          +static int hook_selinux_status_open()
-           {
-               if (orig_sel_open_handle_status)
-          -        return;
-          +        return 0;
-               if (!sel_open_handle_status_slot) {
-           #ifdef CONFIG_KALLSYMS_ALL
-                   struct file_operations *ops = (struct file_operations *)find_kernel_symbol_exact("sel_handle_status_ops");
-          @@ -603,7 +572,7 @@ static void hook_selinux_status_open()
-           #endif
-                   if (!ops) {
-                       pr_err("selinux_hide: sel_handle_status_ops not found, fake status will not work\n");
-          -            return;
-          +            return -ENOENT;
-                   }
-                   sel_open_handle_status_slot = &ops->open;
-               }
-          @@ -615,26 +584,32 @@ static void hook_selinux_status_open()
-                   sel_open_handle_status_slot = NULL;
-                   orig_sel_open_handle_status = NULL;
-               }
-          +    return ret;
-           }
-           
-           extern void ksu_unregister_setprocattr_lsm_hook();
-           
-          -static void ksu_selinux_hide_unhook()
-          +static int ksu_selinux_hide_unhook()
-           {
-          -    int ret;
-          +    int ret, error = 0;
-               if (orig_context_write) {
-                   ret =
-                       ksu_patch_text(context_write, &orig_context_write, sizeof(orig_context_write), KSU_PATCH_TEXT_FLUSH_DCACHE);
-          -        orig_context_write = NULL;
-                   if (ret) {
-                       pr_err("selinux_hide: exit: patch_text context_write err: %d\n", ret);
-          +            error = ret;
-          +        } else {
-          +            orig_context_write = NULL;
-                   }
-               }
-               if (orig_access_write) {
-                   ret = ksu_patch_text(access_write, &orig_access_write, sizeof(orig_access_write), KSU_PATCH_TEXT_FLUSH_DCACHE);
-          -        orig_access_write = NULL;
-                   if (ret) {
-                       pr_err("selinux_hide: exit: patch_text access_write err: %d\n", ret);
-          +            if (!error)
-          +                error = ret;
-          +        } else {
-          +            orig_access_write = NULL;
-                   }
-               }
-           #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-          @@ -643,21 +618,28 @@ static void ksu_selinux_hide_unhook()
-               if (ksu_orig_setprocattr) {
-                   ret = ksu_patch_text((void *)selinux_setprocattr_hook_ptr, &ksu_orig_setprocattr, sizeof(ksu_orig_setprocattr),
-                                        KSU_PATCH_TEXT_FLUSH_DCACHE);
-          -        ksu_orig_setprocattr = NULL;
-                   if (ret) {
-                       pr_err("selinux_hide: exit: patch_text setprocattr err: %d\n", ret);
-          +            if (!error)
-          +                error = ret;
-          +        } else {
-          +            ksu_orig_setprocattr = NULL;
-          +            selinux_setprocattr_hook_ptr = 0;
-                   }
-               }
-           #else
-               stop_machine(ksu_unregister_setprocattr_lsm_hook, NULL, NULL);
-           #endif
-          +    ksu_selinux_hide_cleanup_pending = error != 0;
-          +    return error;
-           }
-           
-           extern void ksu_register_setprocattr_lsm_hook();
-           #else
-          -#define ksu_selinux_hide_unhook()                                                                                      \
-          -    do {                                                                                                               \
-          -    } while (0)
-          +static inline int ksu_selinux_hide_unhook(void)
-          +{
-          +    return 0;
-          +}
-           #endif // #ifndef KSU_COMPAT_HAS_SUSFS_FEATURE_SELINUX_HIDE
-           
-           static int ksu_selinux_hide_enable()
-          @@ -682,7 +664,13 @@ static int ksu_selinux_hide_enable()
-           #endif
-           
-           #ifndef KSU_COMPAT_HAS_SUSFS_FEATURE_SELINUX_HIDE
-          -    hook_selinux_status_open();
-          +    if (!fake_status || !ksu_selinux_status_lock) {
-          +        pr_err("selinux_hide: status snapshot is not available\n");
-          +        return -EAGAIN;
-          +    }
-          +    ret = hook_selinux_status_open();
-          +    if (ret)
-          +        return ret;
-           #endif
-           
-               // clang-format off
-          @@ -696,22 +684,13 @@ static int ksu_selinux_hide_enable()
-                   if (!context_struct_compute_av_fn) {
-                       pr_warn("context_struct_compute_av not found!\n");
-                   }
-          -    #else
-          -        legacy_security_dump_masked_av_fn = ksu_resolve_symbol_for_functable_hook("security_dump_masked_av");
-          -        if (!legacy_security_dump_masked_av_fn) {
-          -            pr_warn("security_dump_masked_av not found!\n");
-          -        }
-          -        legacy_context_struct_compute_av_fn = ksu_resolve_symbol_for_functable_hook("context_struct_compute_av");
-          -        if (!legacy_context_struct_compute_av_fn) {
-          -            pr_warn("context_struct_compute_av not found!\n");
-          -        }
-               #endif
-           
-               #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && !defined(KSU_COMPAT_USE_SELINUX_STATE)
-                   sidtab_ptr = ksu_resolve_symbol_for_functable_hook("sidtab");
-                   if (!sidtab_ptr) {
-                       pr_err("sidtab can not find!");
-          -            return -EFAULT;
-          +            goto unhook;
-                   }
-               #endif
-           #else
-          @@ -731,27 +710,6 @@ static int ksu_selinux_hide_enable()
-                   if (!context_struct_compute_av_fn) {
-                       pr_warn("context_struct_compute_av not found!\n");
-                   }
-          -    #else
-          -        extern void security_dump_masked_av(struct context *scontext, struct context *tcontext,
-          -                                                        u16 tclass, u32 permissions, const char *reason);
-          -        #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 3, 0) || defined(KSU_COMPAT_HAS_EXTENDED_PERMS)
-          -        extern void context_struct_compute_av(struct context *scontext,
-          -                                                struct context *tcontext, u16 tclass, struct av_decision *avd,
-          -                                                struct extended_perms *xperms);
-          -        #else
-          -        extern void context_struct_compute_av(struct context *scontext, 
-          -                                                struct context *tcontext, u16 tclass, struct av_decision *avd);
-          -        #endif
-          -
-          -        legacy_security_dump_masked_av_fn = &security_dump_masked_av;
-          -        if (!legacy_security_dump_masked_av_fn) {
-          -            pr_warn("security_dump_masked_av not found!\n");
-          -        }
-          -
-          -        legacy_context_struct_compute_av_fn = &context_struct_compute_av;
-          -        if (!legacy_context_struct_compute_av_fn) {
-          -            pr_warn("context_struct_compute_av not found!\n");
-          -        }
-               #endif
-           
-               #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && !defined(KSU_COMPAT_USE_SELINUX_STATE)
-          @@ -772,7 +730,7 @@ static int ksu_selinux_hide_enable()
-           #endif
-               if (!selinux_write_op) {
-                   pr_err("selinux_hide: no write_op found!\n");
-          -        return -ENOSYS;
-          +        goto unhook;
-               }
-           
-               context_write = &selinux_write_op[SEL_CONTEXT];
-          @@ -803,6 +761,13 @@ static int ksu_selinux_hide_enable()
-               }
-           #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0) || defined(KSU_COMPAT_HAS_LIST_OF_LSM_HOOKS)
-               struct security_hook_list *hp;
-          +#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0) && !defined(KSU_COMPAT_REQUIRE_PROVIDE_LSM_NAME)
-          +    void *selinux_setprocattr = ksu_resolve_symbol_for_functable_hook("selinux_setprocattr");
-          +    if (!selinux_setprocattr) {
-          +        pr_err("selinux_hide: selinux_setprocattr not found\n");
-          +        goto unhook;
-          +    }
-          +#endif
-           
-               // https://github.com/torvalds/linux/commit/df0ce17331e2501dbffc060041dfc6c5f85227b5
-           #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0) || defined(KSU_COMPAT_HLIST_FOR_SECURITY_HOOK_LIST)
-          @@ -818,6 +783,9 @@ static int ksu_selinux_hide_enable()
-                   // when we are in 4.11+, we can ensure we are control "selinux" LSM by that
-                   if (strcmp("selinux", hp->lsm))
-                       continue;
-          +#else
-          +        if ((void *)hp->hook.setprocattr != selinux_setprocattr)
-          +            continue;
-           #endif // #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-                   selinux_setprocattr_hook_ptr = (unsigned long)&hp->hook.setprocattr;
-                   ksu_orig_setprocattr = hp->hook.setprocattr;
-          @@ -831,6 +799,9 @@ static int ksu_selinux_hide_enable()
-                   goto out;
-               }
-           
-          +    pr_err("selinux_hide: SELinux setprocattr hook not found\n");
-          +    goto unhook;
+          +config KSU_SUSFS_PRIORITY_UID_FILTER
+          +    bool "Enable application UID priority filter"
+          +    depends on KSU_SUSFS
+          +    default y
+          +    help
+          +        Resolve configured packages from packages.list for priority UID filtering.
           +
-           #undef ksu_for_each_lsm_entry
-           out:
-           #else
-          @@ -846,19 +817,25 @@ out:
-           #ifndef KSU_COMPAT_HAS_SUSFS_FEATURE_SELINUX_HIDE
-           unhook:
-           #endif
-          -    ksu_selinux_hide_unhook();
-          +    ret = ksu_selinux_hide_unhook();
-          +    if (ret) {
-          +        pr_err("selinux_hide: initialization rollback is incomplete: %d\n", ret);
-          +        return ret;
-          +    }
-               return -ENOSYS;
-           }
-           
-          -static void ksu_selinux_hide_disable()
-          +static int ksu_selinux_hide_disable()
-           {
-               pr_info("selinux_hide: exit selinux hide\n");
-           
-          -    ksu_selinux_hide_unhook();
-          +    return ksu_selinux_hide_unhook();
-           }
-           
-           static int selinux_hide_feature_get(u64 *value)
-           {
-          +    if (ksu_selinux_hide_cleanup_pending)
-          +        return -EAGAIN;
-               *value = ksu_selinux_hide_enabled ? 1 : 0;
-               return 0;
-           }
-          @@ -869,7 +846,13 @@ static int selinux_hide_feature_set(u64 value)
-               int ret = 0;
-               pr_info("selinux_hide: set to %d\n", enable);
-               mutex_lock(&selinux_hide_mutex);
-          -    ksu_selinux_hide_enabled = enable;
-          +    if (ksu_selinux_hide_cleanup_pending) {
-          +        ret = ksu_selinux_hide_unhook();
-          +        if (ret)
-          +            goto out;
-          +        ksu_selinux_hide_running = false;
-          +        ksu_selinux_hide_enabled = false;
-          +    }
-               if (enable) {
-                   if (!ksu_selinux_hide_running) {
-                       ret = ksu_selinux_hide_enable();
-          @@ -877,12 +860,21 @@ static int selinux_hide_feature_set(u64 value)
-                           ksu_selinux_hide_running = true;
-                       }
-                   }
-          +        /* EAGAIN asks userspace to save this request and enable it next boot.
-          +         * The running flag still reflects whether policy hooks were installed.
-          +         */
-          +        if (!ret || ret == -EAGAIN)
-          +            ksu_selinux_hide_enabled = true;
-               } else {
-                   if (ksu_selinux_hide_running) {
-          -            ksu_selinux_hide_disable();
-          +            ret = ksu_selinux_hide_disable();
-          +            if (ret)
-          +                goto out;
-                       ksu_selinux_hide_running = false;
-                   }
-          +        ksu_selinux_hide_enabled = false;
-               }
-          +out:
-               mutex_unlock(&selinux_hide_mutex);
-               return ret;
-           }
-          @@ -942,13 +934,23 @@ void __init ksu_selinux_hide_init()
-           
-           void __exit ksu_selinux_hide_exit()
-           {
-          +    int ret = 0;
-               mutex_lock(&selinux_hide_mutex);
-          -    if (ksu_selinux_hide_running) {
-          -        ksu_selinux_hide_disable();
-          -        ksu_selinux_hide_running = false;
-          +    if (ksu_selinux_hide_running || ksu_selinux_hide_cleanup_pending) {
-          +        ret = ksu_selinux_hide_disable();
-          +        if (!ret) {
-          +            ksu_selinux_hide_running = false;
-          +            ksu_selinux_hide_enabled = false;
-          +        }
-               }
-               mutex_unlock(&selinux_hide_mutex);
-          +    if (ret) {
-          +        pr_err("selinux_hide: callbacks remain installed; retain their resources\n");
-          +        return;
-          +    }
-               ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
-          +    if (!ksu_selinux_status_lock)
-          +        return;
-               mutex_lock(ksu_selinux_status_lock);
-               if (fake_status)
-                   __free_page(fake_status);
-          @@ -960,7 +962,7 @@ void ksu_selinux_hide_drop_backup_if_unused()
-           {
-               mutex_lock(&selinux_hide_mutex);
-           #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(KSU_COMPAT_HAS_SELINUX_POLICY_STRUCT)
-          -    if (!ksu_selinux_hide_running && backup_sepolicy) {
-          +    if (!ksu_selinux_hide_running && !ksu_selinux_hide_cleanup_pending && backup_sepolicy) {
-                   pr_info("selinux_hide is not enabled - drop backup_sepolicy\n");
-                   sidtab_destroy(backup_sepolicy->sidtab);
-                   kfree(backup_sepolicy->sidtab);
-          @@ -968,7 +970,7 @@ void ksu_selinux_hide_drop_backup_if_unused()
-                   backup_sepolicy = NULL;
-               }
-           #elif defined(KSU_COMPAT_USE_SELINUX_STATE)
-          -    if (!ksu_selinux_hide_running && backup_policydb && backup_sidtab) {
-          +    if (!ksu_selinux_hide_running && !ksu_selinux_hide_cleanup_pending && backup_policydb && backup_sidtab) {
-                   pr_info("selinux_hide is not enabled - drop backup_policydb\n");
-                   sidtab_destroy(backup_sidtab);
-                   kfree(backup_sidtab);
-          @@ -978,7 +980,7 @@ void ksu_selinux_hide_drop_backup_if_unused()
-                   backup_sidtab = NULL;
-               }
-           #else
-          -    if (!ksu_selinux_hide_running && backup_policydb && backup_sidtab) {
-          +    if (!ksu_selinux_hide_running && !ksu_selinux_hide_cleanup_pending && backup_policydb && backup_sidtab) {
-                   sidtab_destroy(backup_sidtab);
-                   kfree(backup_sidtab);
-                   ksu_destroy_policydb(backup_policydb);
-          @@ -1009,6 +1011,21 @@ __maybe_static void initialize_fake_status()
+           config KSU_SUSFS_SUS_MAP
+               bool "Enable hiding some mmapped real files from different proc maps interfaces"
+               depends on KSU_SUSFS
+          diff --git a/kernel/feature/selinux_hide/selinux_hide.c b/kernel/feature/selinux_hide/selinux_hide.c
+          index aa901971..c16ae1cc 100644
+          --- a/kernel/feature/selinux_hide/selinux_hide.c
+          +++ b/kernel/feature/selinux_hide/selinux_hide.c
+          @@ -254,6 +254,15 @@ __maybe_static void initialize_fake_status()
                ksu_selinux_status_lock = &selinux_status_lock;
            #endif
            
-          +    if (!ksu_selinux_status_lock) {
-          +        pr_err("initialize_fake_status: selinux_status_lock not found\n");
-          +        return;
-          +    }
-          +
           +#ifdef KSU_COMPAT_SUSFS_4_9_AUTO
-          +    /* Linux 4.9 creates this page lazily. Capture the real status before
-          +     * second-stage init applies KernelSU rules, even if no process opened it.
-          +     */
+          +    /* Linux 4.9 creates this page lazily; make sure it exists before copying.
+          +     * Must run before taking the lock, which this function also takes. */
           +    if (!selinux_kernel_status_page()) {
           +        pr_err("initialize_fake_status: failed to create kernel status page\n");
           +        return;
@@ -673,282 +279,48 @@ jobs:
                mutex_lock(ksu_selinux_status_lock);
                if (fake_status)
                    goto out;
-          @@ -1022,7 +1039,12 @@ __maybe_static void initialize_fake_status()
-               // because some compiler add suffix for that
-               // e.g:
-               // 0000000000000000 b selinux_status_page.llvm.9985633631847037644
-          -    struct page *selinux_status_page = *((struct page **)ksu_resolve_symbol_for_functable_hook("selinux_status_page"));
-          +    struct page **selinux_status_page_ptr = ksu_resolve_symbol_for_functable_hook("selinux_status_page");
-          +    if (!selinux_status_page_ptr) {
-          +        pr_err("initialize_fake_status: selinux_status_page symbol not found\n");
-          +        goto out;
-          +    }
-          +    struct page *selinux_status_page = *selinux_status_page_ptr;
-           #else
-               extern struct page *selinux_status_page;
-           #endif
-          @@ -1313,6 +1335,135 @@ static int ksu_security_context_to_sid(struct policydb *orig_policydb, struct si
-               return rc;
-           }
+          diff --git a/kernel/feature/selinux_hide/selinux_hide_auto.c b/kernel/feature/selinux_hide/selinux_hide_auto.c
+          index df66ec6f..d7bc7799 100644
+          --- a/kernel/feature/selinux_hide/selinux_hide_auto.c
+          +++ b/kernel/feature/selinux_hide/selinux_hide_auto.c
+          @@ -410,6 +410,12 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
+                   goto call_orig;
+               }
            
-          +#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0) && !defined(KSU_COMPAT_USE_SELINUX_STATE)
-          +/* Legacy MLS formatters use the global policydb; keep backup queries isolated. */
-          +static int ksu_mls_compute_context_len(struct policydb *p, struct context *context)
-          +{
-          +	int i, l, len, head, prev;
-          +	char *nm;
-          +	struct ebitmap *e;
-          +	struct ebitmap_node *node;
-          +
-          +	if (!p->mls_enabled)
-          +		return 0;
-          +
-          +	len = 1; /* for the beginning ":" */
-          +	for (l = 0; l < 2; l++) {
-          +		int index_sens = context->range.level[l].sens;
-          +		len += strlen(sym_name(p, SYM_LEVELS, index_sens - 1));
-          +
-          +		/* categories */
-          +		head = -2;
-          +		prev = -2;
-          +		e = &context->range.level[l].cat;
-          +		ebitmap_for_each_positive_bit(e, node, i) {
-          +			if (i - prev > 1) {
-          +				/* one or more negative bits are skipped */
-          +				if (head != prev) {
-          +					nm = sym_name(p, SYM_CATS, prev);
-          +					len += strlen(nm) + 1;
-          +				}
-          +				nm = sym_name(p, SYM_CATS, i);
-          +				len += strlen(nm) + 1;
-          +				head = i;
-          +			}
-          +			prev = i;
-          +		}
-          +		if (prev != head) {
-          +			nm = sym_name(p, SYM_CATS, prev);
-          +			len += strlen(nm) + 1;
-          +		}
-          +		if (l == 0) {
-          +			if (mls_level_eq(&context->range.level[0],
-          +					 &context->range.level[1]))
-          +				break;
-          +			else
-          +				len++;
-          +		}
-          +	}
-          +
-          +	return len;
-          +}
-          +
-          +/*
-          + * Write the security context string representation of
-          + * the MLS fields of `context' into the string `*scontext'.
-          + * Update `*scontext' to point to the end of the MLS fields.
-          + */
-          +static void ksu_mls_sid_to_context(struct policydb *p, struct context *context,
-          +			char **scontext)
-          +{
-          +	char *scontextp, *nm;
-          +	int i, l, head, prev;
-          +	struct ebitmap *e;
-          +	struct ebitmap_node *node;
-          +
-          +	if (!p->mls_enabled)
-          +		return;
-          +
-          +	scontextp = *scontext;
-          +
-          +	*scontextp = ':';
-          +	scontextp++;
-          +
-          +	for (l = 0; l < 2; l++) {
-          +		strcpy(scontextp, sym_name(p, SYM_LEVELS,
-          +					   context->range.level[l].sens - 1));
-          +		scontextp += strlen(scontextp);
-          +
-          +		/* categories */
-          +		head = -2;
-          +		prev = -2;
-          +		e = &context->range.level[l].cat;
-          +		ebitmap_for_each_positive_bit(e, node, i) {
-          +			if (i - prev > 1) {
-          +				/* one or more negative bits are skipped */
-          +				if (prev != head) {
-          +					if (prev - head > 1)
-          +						*scontextp++ = '.';
-          +					else
-          +						*scontextp++ = ',';
-          +					nm = sym_name(p, SYM_CATS, prev);
-          +					strcpy(scontextp, nm);
-          +					scontextp += strlen(nm);
-          +				}
-          +				if (prev < 0)
-          +					*scontextp++ = ':';
-          +				else
-          +					*scontextp++ = ',';
-          +				nm = sym_name(p, SYM_CATS, i);
-          +				strcpy(scontextp, nm);
-          +				scontextp += strlen(nm);
-          +				head = i;
-          +			}
-          +			prev = i;
-          +		}
-          +
-          +		if (prev != head) {
-          +			if (prev - head > 1)
-          +				*scontextp++ = '.';
-          +			else
-          +				*scontextp++ = ',';
-          +			nm = sym_name(p, SYM_CATS, prev);
-          +			strcpy(scontextp, nm);
-          +			scontextp += strlen(nm);
-          +		}
-          +
-          +		if (l == 0) {
-          +			if (mls_level_eq(&context->range.level[0],
-          +					 &context->range.level[1]))
-          +				break;
-          +			else
-          +				*scontextp++ = '-';
-          +		}
-          +	}
-          +
-          +	*scontext = scontextp;
-          +	return;
-          +}
-          +
+          +#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0) && !defined(KSU_COMPAT_SETPROCATTR_USE_NEW_PROTOTYPE)
+          +    /* Keep the legacy SELinux rule: only a task may change its own context. */
+          +    if (current != p)
+          +        return -EACCES;
           +#endif
           +
-           /*
-            * Write the security context string representation of
-            * the context structure `context' into a dynamically
-          @@ -1345,7 +1496,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
-           #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0) || defined(KSU_COMPAT_USE_SELINUX_STATE)
-               *scontext_len += mls_compute_context_len(p, context);
-           #else
-          -    *scontext_len += mls_compute_context_len(context);
-          +    *scontext_len += ksu_mls_compute_context_len(p, context);
+               if (strcmp(name, "current")) {
+                   goto call_orig;
+               }
+          diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+          index 200b4353..4beb5fa5 100644
+          --- a/kernel/manager/throne_tracker.c
+          +++ b/kernel/manager/throne_tracker.c
+          @@ -20,6 +20,9 @@
+           #include "klog.h" // IWYU pragma: keep
+           #include "manager/manager_identity.h"
+           #include "manager/throne_tracker.h"
+          +#ifdef CONFIG_KSU_SUSFS
+          +#include <linux/susfs.h>
+          +#endif
+           #include "compat/kernel_compat.h"
+           
+           #define SYSTEM_PACKAGES_LIST_PATH "/data/system/packages.list"
+          @@ -393,8 +396,8 @@ out:
+               // Refresh after tracking completes, including deferred scans.
+               susfs_parse_priority_app_strings();
            #endif
-           
-               if (!scontext)
-          @@ -1366,7 +1517,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
-           #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0) || defined(KSU_COMPAT_USE_SELINUX_STATE)
-               mls_sid_to_context(p, context, &scontextp);
-           #else
-          -    mls_sid_to_context(context, &scontextp);
-          +    ksu_mls_sid_to_context(p, context, &scontextp);
-           #endif
-           
-               *scontextp = 0;
-          @@ -1484,7 +1635,7 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
-               }
-           
-               if (context_struct_compute_av_fn) {
-          -        context_struct_compute_av_fn(policydb, scontext, tcontext, tclass, avd, NULL);
-          +        context_struct_compute_av_fn(policydb, &lo_scontext, tcontextp, tclass, &lo_avd, NULL);
-               } else {
-                   ksu_context_struct_compute_av_fallback(policydb, &lo_scontext, tcontextp, tclass, &lo_avd, NULL);
-               }
-          diff --git a/kernel/tools/susfs_compat.mk b/kernel/tools/susfs_compat.mk
-          index 904bad1..4ff0593 100644
-          --- a/kernel/tools/susfs_compat.mk
-          +++ b/kernel/tools/susfs_compat.mk
-          @@ -14,3 +14,23 @@ ifeq ($(shell grep -q "ksu_install_su_fd" $(srctree)/fs/exec.c; echo $$?),0)
-           $(info -- $(REPO_NAME)/compat: ksu_install_su_fd direct call found)
-           ccflags-y += -DKSU_COMPAT_HAS_SUSFS_INSTALL_SU_FD_DIRECT_CALL
-           endif
-          +
-          +# Only the pinned Lineage 4.9 ARM64 port has been reviewed for the NonGKI
-          +# automatic SELinux hooks. prepare-sources.sh writes this marker after checking
-          +# the kernel ABI and the adaptation patch; it does not certify device testing.
-          +SUSFS_4_9_AUTO_REVIEWED := $(shell \
-          +    test "$(VERSION).$(PATCHLEVEL)" = "4.9" && \
-          +    test "$(CONFIG_ARM64)" = "y" && \
-          +    { test "$(CONFIG_KSU)" = "y" || test "$(CONFIG_KSU)" = "Y"; } && \
-          +    test "$(CONFIG_KALLSYMS_ALL)" = "y" && \
-          +    grep -qx 'lineage-4.9-auto-v1' $(KSU_SRC)/.susfs-4.9-auto-reviewed 2>/dev/null && \
-          +    grep -qx '\#define SUSFS_VERSION "v2.4.0"' $(srctree)/include/linux/susfs.h && \
-          +    ! grep -Eq 'ksu_selinux_hide_running|ksu_hide_setprocattr|fake_state' \
-          +        $(srctree)/security/selinux/hooks.c $(srctree)/security/selinux/selinuxfs.c && echo y)
-          +
-          +ifeq ($(SUSFS_4_9_AUTO_REVIEWED),y)
-          +$(info -- $(REPO_NAME): using reviewed Lineage 4.9 SUSFS automatic SELinux hooks)
-          +ccflags-y += -DKSU_COMPAT_SUSFS_4_9_AUTO
-          +else
-          +$(error BakaSU 4.9 automatic SELinux adaptation requires reviewed source preparation.)
-          +endif
-          SELINUXEOF
-          cat > /tmp/bakasu-compat-4.9.patch <<'COMPATEOF'
-          # BakaSU Linux 4.9 adaptation.
-          # Base: c0c96a4087285ff82d71003d4186629de1c46b3c.
-          # Legacy module hooks, preinit ownership/failure handling and an unambiguous blacklist symbol.
-
-          diff --git a/kernel/feature/module_blacklist.c b/kernel/feature/module_blacklist.c
-          index 18df7a00..b77ff1c0 100644
-          --- a/kernel/feature/module_blacklist.c
-          +++ b/kernel/feature/module_blacklist.c
-          @@ -12,7 +12,7 @@
-           #if defined(KSU_COMPAT_HAS_INSMOD_HOOK) || defined(CONFIG_KSU_TRACEPOINT_HOOK)
-           static char *blacklist = NULL;
-           static char *orig_blacklist = NULL;
-          -static char **module_blacklist = NULL;
-          +static char **ksu_module_blacklist_slot = NULL;
-           
-           // workaround https://cs.android.com/android/platform/superproject/+/android-latest-release:system/core/libmodprobe/utils.cpp;l=73
-           // userspace will throw error when ret != 0
-          @@ -71,13 +71,13 @@ void __init ksu_module_blacklist_init(const char *modules)
-               if (!modules[0] && !extra[0])
-                   return;
-           
-          -    module_blacklist = (char **)find_kernel_symbol_exact("module_blacklist");
-          -    if (!module_blacklist) {
-          +    ksu_module_blacklist_slot = (char **)find_kernel_symbol_exact("module_blacklist");
-          +    if (!ksu_module_blacklist_slot) {
-                   pr_warn("module_blacklist: kernel symbol not found, skipping blocked modules\n");
-                   return;
-               }
-           
-          -    existing = *module_blacklist;
-          +    existing = *ksu_module_blacklist_slot;
-               existing_len = existing ? strlen(existing) : 0;
-               blacklist =
-                   kasprintf(GFP_KERNEL, "%s%s%s%s", existing_len ? existing : "", existing_len ? "," : "", modules, extra);
-          @@ -86,7 +86,7 @@ void __init ksu_module_blacklist_init(const char *modules)
-                   return;
-               }
-           
-          -    *module_blacklist = blacklist;
-          +    *ksu_module_blacklist_slot = blacklist;
-               orig_blacklist = (char *)existing;
-               pr_info("module_blacklist: blocked modules: %s\n", blacklist);
-           
-          @@ -101,7 +101,7 @@ void __exit ksu_module_blacklist_exit()
-           {
-               const char *existing;
-           
-          -    if (module_blacklist == NULL) {
-          +    if (ksu_module_blacklist_slot == NULL) {
-                   // that's mean no modules got block
-                   return;
-               }
-          @@ -118,14 +118,14 @@ void __exit ksu_module_blacklist_exit()
-                   return;
-               }
-           
-          -    existing = *module_blacklist;
-          +    existing = *ksu_module_blacklist_slot;
-           
-               if (existing != blacklist) {
-                   pr_warn("module_blacklist: looks module_blacklist changed by other, skip kfree and revert changes!\n");
-                   return;
-               }
-           
-          -    *module_blacklist = orig_blacklist;
-          +    *ksu_module_blacklist_slot = orig_blacklist;
-               kfree(blacklist); // kasprintf alloc
-           
-               pr_info("module_blacklist: blacklist reverted and memory freed!\n");
+          -#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+          -    // Renew the sus path uid bitmap filter
+          +#if defined(CONFIG_KSU_SUSFS_SUS_PATH) && defined(CMD_SUSFS_SET_SUS_PATH_UID_FILTER)
+          +    // Renew the sus path uid bitmap filter (needs newer in-kernel SUSFS)
+               susfs_parse_sus_path_app_strings();
+           #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
+           }
           diff --git a/kernel/preinit/preinit.c b/kernel/preinit/preinit.c
           index dd3ba606..eca78791 100644
           --- a/kernel/preinit/preinit.c
@@ -1030,7 +402,7 @@ jobs:
            #error Unsupported hook type
            #endif
           diff --git a/kernel/preinit/preinit.h b/kernel/preinit/preinit.h
-          index 9e49bcd8..62001f83 100644
+          index 1ba59075..a583d4ef 100644
           --- a/kernel/preinit/preinit.h
           +++ b/kernel/preinit/preinit.h
           @@ -2,6 +2,7 @@
@@ -1041,7 +413,7 @@ jobs:
            #include <asm/ptrace.h>
            
            #ifndef KSU_NO_PREINIT
-          @@ -52,7 +53,7 @@ static inline void ksu_preinit_handle_execve_manual(const char **filename, struc
+          @@ -51,7 +52,7 @@ static inline void ksu_preinit_handle_execve_manual(const char **filename, struc
            #elif defined(CONFIG_KSU_SUSFS)
            static inline int ksu_setup_preinit_file(struct filename **filename_ptr, struct user_arg_ptr *argv_user)
            {
@@ -1050,22 +422,42 @@ jobs:
            }
            static inline int ksu_preinit_handle_post_execveat(int *fd, struct filename **filename_ptr, void *argv_user,
                                                               void *envp_user, int *flags, int *retval, int *preinit_fd)
+          diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+          index ac798e8d..c84bc3cb 100644
+          --- a/kernel/supercall/dispatch.c
+          +++ b/kernel/supercall/dispatch.c
+          @@ -1124,10 +1124,12 @@ int ksu_handle_susfs_cmd(unsigned int cmd, void __user **arg)
+                   susfs_add_sus_path_loop(arg);
+                   return 0;
+               }
+          +#ifdef CMD_SUSFS_SET_SUS_PATH_UID_FILTER /* needs newer in-kernel SUSFS */
+               case CMD_SUSFS_SET_SUS_PATH_UID_FILTER: {
+                   susfs_set_sus_path_uid_filter(arg);
+                   return 0;
+               }
+          +#endif
+           #endif //#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+           #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+               case CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS: {
           diff --git a/kernel/tools/code_generation/preinit_runner/preinit_runner.mk b/kernel/tools/code_generation/preinit_runner/preinit_runner.mk
-          index 87afec1e..c26407aa 100644
+          index 182b791d..63a19ea6 100644
           --- a/kernel/tools/code_generation/preinit_runner/preinit_runner.mk
           +++ b/kernel/tools/code_generation/preinit_runner/preinit_runner.mk
-          @@ -4,8 +4,9 @@
+          @@ -4,9 +4,10 @@
            KSU_UAPI_INC := $(objtree)/usr/include
            
            ifeq ($(wildcard $(KSU_UAPI_INC)/linux/unistd.h),)
+          -KSU_HEADERS_INSTALL_OUTPUT := $(shell $(MAKE) -s -f $(srctree)/Makefile \
+          -	ARCH="$(ARCH)" headers_install \
+          -	INSTALL_HDR_PATH="$(abspath $(objtree))/usr")
           +# Do not inherit the outer O= build's KBUILD_SRC when re-entering srctree.
-           KSU_HEADERS_INSTALL_OUTPUT := $(shell $(MAKE) -s -C "$(abspath $(srctree))" \
-          -	O="$(abspath $(objtree))" ARCH="$(ARCH)" \
+          +KSU_HEADERS_INSTALL_OUTPUT := $(shell $(MAKE) -s -C "$(abspath $(srctree))" \
           +	KBUILD_SRC= O="$(abspath $(objtree))" ARCH="$(ARCH)" \
-           	headers_install INSTALL_HDR_PATH="$(abspath $(objtree))/usr")
+          +	headers_install INSTALL_HDR_PATH="$(abspath $(objtree))/usr")
            endif
            
-          @@ -47,7 +48,6 @@ targets += preinit/runner.elf
+           ifneq ($(wildcard $(KSU_UAPI_INC)/linux/unistd.h),)
+          @@ -83,6 +84,5 @@ targets += preinit/runner.elf
            $(obj)/preinit/blob.o: $(KSU_RUNNER_TARGET)
            asflags-y += -DKSU_PREINIT_RUNNER_BIN=\"$(KSU_RUNNER_BIN)\"
            else
@@ -1073,12 +465,11 @@ jobs:
           -ccflags-y += -DKSU_NO_PREINIT
           +$(error -- $(REPO_NAME): install target UAPI headers to build the required preinit runner)
            endif
-           
           diff --git a/kernel/tools/kernel_compat.mk b/kernel/tools/kernel_compat.mk
-          index 39e5ab9b..db858f38 100644
+          index 968944e3..668689eb 100644
           --- a/kernel/tools/kernel_compat.mk
           +++ b/kernel/tools/kernel_compat.mk
-          @@ -359,12 +359,14 @@ $(info -- $(REPO_NAME)/compat: found KERNEL_PARAM_FL_NOARG)
+          @@ -359,9 +359,11 @@ $(info -- $(REPO_NAME)/compat: found KERNEL_PARAM_FL_NOARG)
            ccflags-y += -DKSU_COMPAT_HAS_KERNEL_PARAM_FL_NOARG
            endif
            
@@ -1092,89 +483,61 @@ jobs:
                $(info -- $(REPO_NAME)/compat: found ksu_handle_finit_module)
                ccflags-y += -DKSU_COMPAT_HAS_INSMOD_HOOK
              else
-               $(error You must hook both init_module and finit_module if you want module blacklist)
-             endif
-          -endif
-          \ No newline at end of file
-          +endif
-          COMPATEOF
-          cat > /tmp/bakasu-susfs-sync-4.9.patch <<'SYNCEOF'
-          SUSFS priority UID filter integration for BakaSU main / Linux 4.9
-
-          Upstream: simonpunk/susfs4ksu @ a0ac906915c8a8d50d474dfb3cae478ef32edc1a
-          BakaSU reviewed: 516d3e87fbc986ccefdde2c2765f1700612441a9
-          Route the root-only command and refresh mappings after package scans.
-          Expose the upstream priority-filter option and guard every optional caller.
-          ---
-          diff --git a/kernel/Kconfig b/kernel/Kconfig
-          --- a/kernel/Kconfig
-          +++ b/kernel/Kconfig
-          @@ -233,6 +233,13 @@
-                   - Please be reminded that process with open access to the target and redirected path can be detected.
-                   - Effective only on processes with uid < 2000.
-           
-          +config KSU_SUSFS_PRIORITY_UID_FILTER
-          +    bool "Enable application UID priority filter"
-          +    depends on KSU_SUSFS
-          +    default y
-          +    help
-          +        Resolve configured packages from packages.list for priority UID filtering.
+          diff --git a/kernel/tools/susfs_compat.mk b/kernel/tools/susfs_compat.mk
+          index 9709a8ab..eae05136 100644
+          --- a/kernel/tools/susfs_compat.mk
+          +++ b/kernel/tools/susfs_compat.mk
+          @@ -14,3 +14,23 @@ ifeq ($(shell grep -q "ksu_install_su_fd" $(srctree)/fs/exec.c; echo $$?),0)
+           $(info -- $(REPO_NAME)/compat: ksu_install_su_fd direct call found)
+           ccflags-y += -DKSU_COMPAT_HAS_SUSFS_INSTALL_SU_FD_DIRECT_CALL
+           endif
           +
-           config KSU_SUSFS_SUS_MAP
-               bool "Enable hiding some mmapped real files from different proc maps interfaces"
-               depends on KSU_SUSFS
-          diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
-          --- a/kernel/manager/throne_tracker.c
-          +++ b/kernel/manager/throne_tracker.c
-          @@ -17,6 +17,9 @@
-           #include "klog.h" // IWYU pragma: keep
-           #include "manager/manager_identity.h"
-           #include "manager/throne_tracker.h"
-          +#ifdef CONFIG_KSU_SUSFS
-          +#include <linux/susfs.h>
-          +#endif
-           #include "compat/kernel_compat.h"
-           #include "feature/dynamic_manager.h"
-           
-          @@ -360,6 +363,10 @@
-                   kfree(np);
-               }
-               revert_creds(old_cred);
-          +#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
-          +    /* Both legacy rename hooks and modern fsnotify scans converge here. */
-          +    susfs_parse_priority_app_strings();
-          +#endif
-           }
-           
-           void track_throne(unsigned int flags)
-          diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-          --- a/kernel/supercall/dispatch.c
-          +++ b/kernel/supercall/dispatch.c
-          @@ -1168,6 +1168,12 @@
-                   return 0;
-               }
-           #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
-          +#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
-          +    case CMD_SUSFS_SET_PRIORITY_UID_FILTER: {
-          +        susfs_set_priority_uid_filter(arg);
-          +        return 0;
-          +    }
-          +#endif
-               case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING: {
-                   susfs_set_avc_log_spoofing(arg);
-                   return 0;
-          SYNCEOF
-          cd BakaSU && git apply --check /tmp/bakasu-selinux-4.9.patch && git apply --whitespace=nowarn /tmp/bakasu-selinux-4.9.patch && git apply --check /tmp/bakasu-compat-4.9.patch && git apply --whitespace=nowarn /tmp/bakasu-compat-4.9.patch && git apply --check /tmp/bakasu-susfs-sync-4.9.patch && git apply --whitespace=nowarn /tmp/bakasu-susfs-sync-4.9.patch && cd ..
-          echo "=== verify driver patches landed ==="
-          grep -q "ksu_handle_selinux_setprocattr(struct task_struct" BakaSU/kernel/feature/selinux_hide.c || { echo "ERROR: 4-arg SELinux hook missing from selinux_hide.c" >&2; exit 1; }
+          +# Only the pinned Lineage 4.9 ARM64 port has been reviewed for the NonGKI
+          +# automatic SELinux hooks. prepare-sources.sh writes this marker after checking
+          +# the kernel ABI and the adaptation patch; it does not certify device testing.
+          +SUSFS_4_9_AUTO_REVIEWED := $(shell \
+          +    test "$(VERSION).$(PATCHLEVEL)" = "4.9" && \
+          +    test "$(CONFIG_ARM64)" = "y" && \
+          +    { test "$(CONFIG_KSU)" = "y" || test "$(CONFIG_KSU)" = "Y"; } && \
+          +    test "$(CONFIG_KALLSYMS_ALL)" = "y" && \
+          +    grep -qx 'lineage-4.9-auto-v1' $(KSU_SRC)/.susfs-4.9-auto-reviewed 2>/dev/null && \
+          +    grep -qx '\#define SUSFS_VERSION "v2.4.0"' $(srctree)/include/linux/susfs.h && \
+          +    ! grep -Eq 'ksu_selinux_hide_running|ksu_hide_setprocattr|fake_state' \
+          +        $(srctree)/security/selinux/hooks.c $(srctree)/security/selinux/selinuxfs.c && echo y)
+          +
+          +ifeq ($(SUSFS_4_9_AUTO_REVIEWED),y)
+          +$(info -- $(REPO_NAME): using reviewed Lineage 4.9 SUSFS automatic SELinux hooks)
+          +ccflags-y += -DKSU_COMPAT_SUSFS_4_9_AUTO
+          +else
+          +$(error BakaSU 4.9 automatic SELinux adaptation requires reviewed source preparation.)
+          +endif
+          PORTEOF
+          echo "KNOWN_GOOD=$KNOWN_GOOD" >> "$GITHUB_ENV"
+          git clone --quiet https://github.com/Baka-SU/BakaSU.git BakaSU
+          newest=$(git -C BakaSU rev-parse origin/dev)
+          echo "BakaSU dev is $newest, tested commit is $KNOWN_GOOD"
+          used=$KNOWN_GOOD
+          if [ "$BAKASU_CHOICE" = "latest" ] && [ "$newest" != "$KNOWN_GOOD" ]; then
+            git -C BakaSU checkout -q --detach "$newest"
+            if git -C BakaSU apply --3way --whitespace=nowarn /tmp/bakasu-port-4.9.patch; then
+              used=$newest
+            else
+              echo "::warning::4.9 port does not apply to BakaSU $newest, using tested $KNOWN_GOOD"
+              git -C BakaSU reset -q --hard
+            fi
+          fi
+          if [ "$used" = "$KNOWN_GOOD" ]; then
+            git -C BakaSU checkout -q --detach "$KNOWN_GOOD"
+            git -C BakaSU apply --whitespace=nowarn /tmp/bakasu-port-4.9.patch
+          fi
+          echo "BAKASU_USED=$used" >> "$GITHUB_ENV"
+          grep -q "ksu_handle_selinux_setprocattr(struct task_struct" BakaSU/kernel/feature/selinux_hide/selinux_hide_auto.c || { echo "ERROR: 4-arg SELinux hook missing" >&2; exit 1; }
           grep -q "config KSU_SUSFS_PRIORITY_UID_FILTER" BakaSU/kernel/Kconfig || { echo "ERROR: PRIORITY_UID_FILTER missing from driver Kconfig" >&2; exit 1; }
-          grep -q "config KSU_SUSFS" BakaSU/kernel/Kconfig || { echo "ERROR: driver has no SUSFS menu" >&2; exit 1; }
           ln -s ../BakaSU/kernel drivers/kernelsu
-          test -L drivers/kernelsu || { echo "ERROR: drivers/kernelsu symlink missing" >&2; exit 1; }
           test -f drivers/kernelsu/Kconfig || { echo "ERROR: driver Kconfig not linked" >&2; exit 1; }
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
-          echo "BakaSU 516d3e87 fetched, 3 driver patches applied"
+          echo "BakaSU $used ready"
 
       - name: Apply SUSFS 2.4.0 tree patch (ported to RMX1805) + defconfig
         run: |
@@ -6671,7 +6034,7 @@ jobs:
                   # ksu_hide_setprocattr helper is not ABI-compatible with its current
                   # four-argument handler; adding it here would duplicate the LSM hook.
                   if ! grep -q 'ksu_handle_selinux_setprocattr(struct task_struct \*p' \
-                          drivers/kernelsu/feature/selinux_hide.c; then
+                          drivers/kernelsu/feature/selinux_hide/selinux_hide_auto.c; then
                       fail "BakaSU's Linux 4.9 automatic SELinux hook is missing."
                   elif grep -q 'ksu_hide_setprocattr\|ksu_selinux_hide_running' security/selinux/hooks.c; then
                       fail "Manual SELinux hooks must not coexist with the Linux 4.9 automatic hook."
@@ -7280,7 +6643,8 @@ jobs:
           chmod +x scripts/basic/fixdep
           ls -l scripts/basic/fixdep
           test -x scripts/basic/fixdep
-          make -j$(nproc) LOCALVERSION= \
+          build_kernel() {
+            make -j$(nproc) LOCALVERSION= \
             KCFLAGS="-Idrivers/gpu/msm \
                      -Idrivers/bluetooth \
                      -Idrivers/input/touchscreen/ili9881_18663 \
@@ -7291,6 +6655,20 @@ jobs:
                      -Idrivers/usb/gadget \
                      -Idrivers/platform/msm/ipa/ipa_v2 \
                      -Idrivers/platform/msm/ipa/ipa_clients"
+          
+          }
+          if ! build_kernel; then
+            [ "$BAKASU_USED" != "$KNOWN_GOOD" ] || exit 1
+            echo "::warning::Build failed with BakaSU $BAKASU_USED, rebuilding with tested $KNOWN_GOOD"
+            git -C BakaSU reset -q --hard
+            git -C BakaSU checkout -q --detach "$KNOWN_GOOD"
+            git -C BakaSU apply --whitespace=nowarn /tmp/bakasu-port-4.9.patch
+            BAKASU_USED=$KNOWN_GOOD
+            echo "BAKASU_USED=$BAKASU_USED" >> "$GITHUB_ENV"
+            build_kernel
+          fi
+          echo "Kernel built with BakaSU $BAKASU_USED"
+          echo "BakaSU commit: \`$BAKASU_USED\`" >> "$GITHUB_STEP_SUMMARY"
           ls -lh arch/arm64/boot/Image arch/arm64/boot/Image.gz-dtb
 
       - name: Verify pstore in built .config
