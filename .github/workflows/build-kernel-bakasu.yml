@@ -1,3 +1,7 @@
+# kernel-v23 (2027-01-01): with "SELinux hide" on, apps are told that the ROM
+# has no shell->su transition and no adbroot domain (DirtySepolicy "AOSP su in
+# user build" / "adb_root"). Only the answers to apps change, not live policy.
+#
 # kernel-v22-bakasu-newest (2027-01-01): BakaSU is no longer pinned to
 # 516d3e87. Each run takes the newest dev commit (input bakasu=latest) and
 # falls back to the last tested commit if the port patch does not apply or
@@ -280,10 +284,34 @@ jobs:
                if (fake_status)
                    goto out;
           diff --git a/kernel/feature/selinux_hide/selinux_hide_auto.c b/kernel/feature/selinux_hide/selinux_hide_auto.c
-          index df66ec6f..d7bc7799 100644
+          index df66ec6f..34b37056 100644
           --- a/kernel/feature/selinux_hide/selinux_hide_auto.c
           +++ b/kernel/feature/selinux_hide/selinux_hide_auto.c
-          @@ -410,6 +410,12 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
+          @@ -250,6 +250,12 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+               if (length)
+                   goto out;
+           
+          +    /* The ROM's adbroot domain: answer apps as if it did not exist. */
+          +    if (strnstr(buf, ":adbroot:", size)) {
+          +        length = -EINVAL;
+          +        goto out;
+          +    }
+          +
+               length = security_context_to_sid_live_fast(buf, size, &sid);
+               if (length == -EAGAIN) {
+                   length = security_context_to_sid_backup(buf, size, &backup_sid, &sid, &live_rc);
+          @@ -326,6 +332,10 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
+               if (sscanf(buf, "%s %s %hu", scon, tcon, &tclass) != 3)
+                   goto out;
+           
+          +    length = -EINVAL;
+          +    if (strstr(scon, ":adbroot:") || strstr(tcon, ":adbroot:"))
+          +        goto out;
+          +
+               sconlen = strlen(scon);
+               tconlen = strlen(tcon);
+           
+          @@ -410,6 +420,12 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
                    goto call_orig;
                }
            
@@ -422,6 +450,28 @@ jobs:
            }
            static inline int ksu_preinit_handle_post_execveat(int *fd, struct filename **filename_ptr, void *argv_user,
                                                               void *envp_user, int *flags, int *retval, int *preinit_fd)
+          diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
+          index 381a4548..c2579856 100644
+          --- a/kernel/selinux/rules.c
+          +++ b/kernel/selinux/rules.c
+          @@ -183,6 +183,8 @@ void apply_kernelsu_rules()
+                           backup_sepolicy = NULL;
+                       } else {
+                           pr_info("backup sepolicy success! latest_granting=%d\n", backup_sepolicy->latest_granting);
+          +                /* Answers to apps only: hide the ROM's userdebug su transition. */
+          +                ksu_deny(&backup_sepolicy->policydb, "shell", "su", "process", "transition");
+                       }
+                   }
+               }
+          @@ -234,6 +236,8 @@ retry:
+                           backup_sidtab = NULL;
+                       } else {
+                           pr_info("backup sepolicy success!\n");
+          +                /* Answers to apps only: hide the ROM's userdebug su transition. */
+          +                ksu_deny(backup_policydb, "shell", "su", "process", "transition");
+                       }
+                   }
+               }
           diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
           index ac798e8d..c84bc3cb 100644
           --- a/kernel/supercall/dispatch.c
