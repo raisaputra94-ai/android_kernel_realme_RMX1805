@@ -6437,6 +6437,8 @@ jobs:
           chmod +x scripts/basic/fixdep
           ls -l scripts/basic/fixdep
           test -x scripts/basic/fixdep
+          make ARCH=arm64 -j1 headers_install
+          test -f usr/include/linux/unistd.h
           build_kernel() {
             make -j$(nproc) LOCALVERSION= \
             KCFLAGS="-Idrivers/gpu/msm \
