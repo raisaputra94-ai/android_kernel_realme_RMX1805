@@ -6359,6 +6359,47 @@ jobs:
           git apply --ignore-whitespace --whitespace=nowarn /tmp/dt2w-wakeup-power.patch
           grep -q 'KEY_WAKEUP, 1' drivers/input/touchscreen/ili9881_18663/core/finger_report.c
 
+      - name: Fix intermittent DT2W (gesture load retry + psensor keep setting)
+        run: |
+          cat > /tmp/dt2w-intermittent-fix.patch <<'DT2WFIXEOF'
+          diff --git a/drivers/input/touchscreen/ili9881_18663/core/config.c b/drivers/input/touchscreen/ili9881_18663/core/config.c
+          index 1c57e2c2..af648752 100644
+          --- a/drivers/input/touchscreen/ili9881_18663/core/config.c
+          +++ b/drivers/input/touchscreen/ili9881_18663/core/config.c
+          @@ -464,15 +464,23 @@ if(core_config->isEnableGesture)
+
+           		core_fr->actual_fw_mode = P5_0_FIRMWARE_GESTURE_MODE;
+           		#ifdef HOST_DOWNLOAD
+          -		if(core_load_gesture_code() < 0)
+          -			{
+          -			ipio_err("load gesture code fail\n");
+          -			goto out;
+          +		{
+          +			int retry;
+          +
+          +			for (retry = 0; retry < 3; retry++) {
+          +				if (core_load_gesture_code() >= 0)
+          +					break;
+          +				ipio_err("load gesture code fail, retry %d\n",
+          +					 retry);
+          +				msleep(20);
+           			}
+          +			if (retry == 3)
+          +				ipio_err("load gesture code fail after retries\n");
+          +		}
+           		ilitek_platform_enable_irq();
+           		#endif
+           		if(psensor_close == true) {
+          -			core_config->isEnableGesture = false;
+          +			/* skip gesture this suspend only; keep user setting */
+           			core_config_sleep_ctrl(false);
+           			ipio_info("suspend set sleep ctrl redo\n");
+           		}
+          DT2WFIXEOF
+          git apply --ignore-whitespace --check /tmp/dt2w-intermittent-fix.patch || { echo "ERROR: dt2w-intermittent-fix.patch does not apply" >&2; exit 1; }
+          git apply --ignore-whitespace --whitespace=nowarn /tmp/dt2w-intermittent-fix.patch
+          grep -q 'load gesture code fail after retries' drivers/input/touchscreen/ili9881_18663/core/config.c
+
       - name: Fix pstore/ramoops (config + device tree, base only)
         run: |
           cat > /tmp/pstore-fix-v20.sh <<'SHEOF'
