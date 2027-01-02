@@ -329,8 +329,8 @@ jobs:
            
            ifeq ($(wildcard $(KSU_UAPI_INC)/linux/unistd.h),)
           -KSU_HEADERS_INSTALL_OUTPUT := $(shell $(MAKE) -s -f $(srctree)/Makefile \
-          - ARCH="$(ARCH)" headers_install \
-          - INSTALL_HDR_PATH="$(abspath $(objtree))/usr")
+          -	ARCH="$(ARCH)" headers_install \
+          -	INSTALL_HDR_PATH="$(abspath $(objtree))/usr")
           +# Do not inherit the outer O= build's KBUILD_SRC when re-entering srctree.
           +KSU_HEADERS_INSTALL_OUTPUT := $(shell $(MAKE) -s -C "$(abspath $(srctree))" \
           + KBUILD_SRC= O="$(abspath $(objtree))" ARCH="$(ARCH)" \
@@ -5485,8 +5485,8 @@ jobs:
             audit_log_format(ab, " tclass=%s", secclass_map[tclass-1].name);
            }
           PATCHEOF
-          git apply --check /tmp/v11-susfs240-rmx1805.patch || { echo "ERROR: ported SUSFS tree patch does not apply" >&2; exit 1; }
-          git apply /tmp/v11-susfs240-rmx1805.patch
+          git apply --ignore-whitespace --check /tmp/v11-susfs240-rmx1805.patch || { echo "ERROR: ported SUSFS tree patch does not apply" >&2; exit 1; }
+          git apply --ignore-whitespace /tmp/v11-susfs240-rmx1805.patch
           echo "=== verify tree patch ==="
           grep -q '#define SUSFS_VERSION "v2.4.0"' include/linux/susfs.h || { echo "ERROR: SUSFS_VERSION is not v2.4.0" >&2; exit 1; }
           test -f fs/susfs.c || { echo "ERROR: fs/susfs.c missing after patch" >&2; exit 1; }
@@ -6011,8 +6011,8 @@ jobs:
                    }
                }
           KSUDBOUNDEDEOF
-          git apply --check /tmp/ksud-bounded-fix.patch || { echo "ERROR: ksud-bounded-fix.patch does not apply" >&2; exit 1; }
-          git apply /tmp/ksud-bounded-fix.patch
+          git apply --ignore-whitespace --check /tmp/ksud-bounded-fix.patch || { echo "ERROR: ksud-bounded-fix.patch does not apply" >&2; exit 1; }
+          git apply --ignore-whitespace /tmp/ksud-bounded-fix.patch
           grep -q 'security_secctx_to_secid("u:r:ksu:s0", strlen("u:r:ksu:s0"), &ksu_sid);' security/selinux/hooks.c || { echo "ERROR: ksu-SID line did not land in hooks.c" >&2; exit 1; }
           grep -q 'new_tsec->sid == ksu_sid || new_tsec->sid == su_sid' security/selinux/hooks.c || { echo "ERROR: bypass condition did not land in hooks.c" >&2; exit 1; }
           echo "=== hooks.c KSU bypass after fix ==="
@@ -6122,8 +6122,8 @@ jobs:
            
            static inline int within(unsigned long addr, void *start, unsigned long size)
           PREINITEOF
-          git apply --check /tmp/bakasu-preinit-module-4.9.patch || { echo "ERROR: preinit-module patch does not apply" >&2; exit 1; }
-          git apply --whitespace=nowarn /tmp/bakasu-preinit-module-4.9.patch
+          git apply --ignore-whitespace --check /tmp/bakasu-preinit-module-4.9.patch || { echo "ERROR: preinit-module patch does not apply" >&2; exit 1; }
+          git apply --ignore-whitespace --whitespace=nowarn /tmp/bakasu-preinit-module-4.9.patch
           grep -q "ksu_setup_preinit_file" fs/exec.c || { echo "ERROR: preinit hook missing from exec.c" >&2; exit 1; }
           echo "preinit-module patch applied"
 
@@ -6240,8 +6240,8 @@ jobs:
           +int watermark_scale_factor = 20;
            
           LOWRAMEOF
-          git apply --check /tmp/lowram-2gb-tweaks.patch
-          git apply /tmp/lowram-2gb-tweaks.patch
+          git apply --ignore-whitespace --check /tmp/lowram-2gb-tweaks.patch
+          git apply --ignore-whitespace /tmp/lowram-2gb-tweaks.patch
           echo "=== low-RAM tweaks applied ==="
           git diff --stat | tail -8
       - name: Fix ili9881 gesture wake IRQ on suspend
@@ -6269,8 +6269,8 @@ jobs:
            
                   if (ipd->isEnablePollCheckPower)
           TPIOEOF
-          git apply --check /tmp/ili9881-gesture-wake-irq.patch
-          git apply /tmp/ili9881-gesture-wake-irq.patch
+          git apply --ignore-whitespace --check /tmp/ili9881-gesture-wake-irq.patch
+          git apply --ignore-whitespace /tmp/ili9881-gesture-wake-irq.patch
           grep -q 'if (!core_config->isEnableGesture)' drivers/input/touchscreen/ili9881_18663/platform.c
           echo "=== ili9881 gesture wake IRQ fix applied ==="
       - name: Select gesture status register 0x0A before reading gesture code
@@ -6302,8 +6302,8 @@ jobs:
            		temp[1] = 0x0A;
            		temp[2] = 0x05;
           DT2WEOF
-          git apply --check /tmp/dt2w-gesture-readctrl.patch || { echo "ERROR: dt2w-gesture-readctrl.patch does not apply" >&2; exit 1; }
-          git apply --whitespace=nowarn /tmp/dt2w-gesture-readctrl.patch
+          git apply --ignore-whitespace --check /tmp/dt2w-gesture-readctrl.patch || { echo "ERROR: dt2w-gesture-readctrl.patch does not apply" >&2; exit 1; }
+          git apply --ignore-whitespace --whitespace=nowarn /tmp/dt2w-gesture-readctrl.patch
           grep -q 'write prepare gesture command error' drivers/input/touchscreen/ili9881_18663/core/gesture.c
           echo "=== ili9881 gesture code read fix applied ==="
 
