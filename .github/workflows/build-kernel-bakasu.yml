@@ -6307,19 +6307,14 @@ jobs:
           grep -q 'write prepare gesture command error' drivers/input/touchscreen/ili9881_18663/core/gesture.c
           echo "=== ili9881 gesture code read fix applied ==="
 
-      - name: Report gesture as KEY_WAKEUP and keep touch IO supply on
+      - name: Report gesture as KEY_WAKEUP and set g_gesture
         run: |
+          # No longer forces the touch IO rail on at all times
+          # (regulator-always-on): on + g_gesture=1 below already keeps it
+          # up while DT2W is enabled, so forcing it kept the rail on even
+          # with the Tap to wake switch off, costing standby battery for
+          # no benefit.
           cat > /tmp/dt2w-wakeup-power.patch <<'DT2WWAKEEOF'
-          diff --git a/arch/arm64/boot/dts/qcom/msm8953-mtp.dtsi b/arch/arm64/boot/dts/qcom/msm8953-mtp.dtsi
-          index be20e08..8caf238 100644
-          --- a/arch/arm64/boot/dts/qcom/msm8953-mtp.dtsi
-          +++ b/arch/arm64/boot/dts/qcom/msm8953-mtp.dtsi
-          @@ -1190,4 +1190,5 @@
-            	enable-active-high;
-           	regulator-boot-on;
-          +	regulator-always-on;
-           	status = "ok";
-            };
           diff --git a/drivers/input/touchscreen/ili9881_18663/core/finger_report.c b/drivers/input/touchscreen/ili9881_18663/core/finger_report.c
           index 91d6056..fa98e10 100644
           --- a/drivers/input/touchscreen/ili9881_18663/core/finger_report.c
@@ -6614,6 +6609,22 @@ jobs:
 
           flash_boot;
           flash_dtbo;
+
+          # Drop only the chmod on /sys/fs/selinux/enforce from
+          # init.safailnet.rc: with the kernel now enforcing, that line
+          # blocks apps from reading the real (enforcing) state, causing
+          # false "permissive" readings in LineageOS Trust / DirtySepolicy.
+          # Leaves the policy/socket-hiding lines in the same file alone.
+          # Needs System mounted read-write in TWRP (untick Read Only)
+          # at flash time -- AnyKernel3 edits it in place, it does not
+          # mount /system itself.
+          for safailnet in /system_root/system/etc/init/init.safailnet.rc /system/system/etc/init/init.safailnet.rc /system/etc/init/init.safailnet.rc; do
+            if [ -f "$safailnet" ]; then
+              remove_line "$safailnet" 'chmod 0640 /sys/fs/selinux/enforce';
+              ui_print "- removed selinux enforce chmod from $safailnet";
+              break;
+            fi;
+          done;
           AK3EOF
           cd ..
           cd anykernel3
