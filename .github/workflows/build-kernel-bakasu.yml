@@ -1,206 +1,3 @@
-# kernel-v25 (2027-01-01): apply the ili9881 touchscreen suspend IRQ fix.
-# With gesture wake (double-tap-to-wake) enabled, the driver no longer cuts
-# the touch IRQ on suspend, so the configured IRQ wake source can actually
-# deliver touch events until the next screen-on resume.
-#
-# kernel-v24 (2027-01-01): migrate small_module.zip's sepolicy.rule into the
-# built-in BakaSU 4.9 port patch. apply_kernelsu_rules() now adds:
-#   type adbroot domain
-#   allow fsck_untrusted fsck_untrusted capability sys_admin
-#   allow shell su process transition
-# The old module's VOLUME-UP prompt is gone, so the adb-root transition rule
-# is always built in. No module install is needed: the live policy gets these
-# rules at every boot, while the v23 backup-policy deny still hides shell->su
-# from apps. The live adbroot type is also hidden from app probes (including
-# DirtySepolicy's /proc/self/attr/current fallback) by returning -EINVAL in
-# ksu_handle_selinux_setprocattr().
-#
-# kernel-v23 (2027-01-01): with "SELinux hide" on, apps are told that the ROM
-# has no shell->su transition and no adbroot domain (DirtySepolicy "AOSP su in
-# user build" / "adb_root"). Only the answers to apps change, not live policy.
-#
-# kernel-v22-bakasu-newest (2027-01-01): BakaSU is no longer pinned to
-# 516d3e87. Each run takes the newest dev commit (input bakasu=latest) and
-# falls back to the last tested commit if the port patch does not apply or
-# the kernel does not compile. A newer commit that compiles is NOT tested on
-# a device. The three old driver patches are replaced by one port patch.
-#
-# kernel-v21-bakasu-susfs240-lowram (2026-12-31): cleanup + real 2GB tuning.
-# - 2GB LMK: Android's lmkd rewrites lowmemorykiller minfree/adj at boot, so
-#   the kernel defaults alone do not stick. A second artifact,
-#   RMX1805-lowram2gb-module, is a BakaSU module that applies the same ladder
-#   after boot. zram is left to the ROM. It does nothing on devices above ~2GB.
-# - SUSFS kernel logging now starts OFF (can still be enabled at runtime):
-#   hot-path pr_info calls cost CPU and can push crash logs out of pstore.
-# - Removed the v16/v17 DEBUG lines and step; added pipefail, job timeout,
-#   read-only token, download retries; KALLSYMS_ALL is now checked even when
-#   pstore is disabled.
-# Older entries below are history; their "DEBUG lines kept" notes are obsolete.
-#
-# kernel-v20-bakasu-susfs240-inline (2026-12-23): SUSFS v2.4.0 bump.
-# - Tree patch switched to SUSFS v2.4.0 (adapted from the user-supplied
-#   0001 kernel-side port) and all active SUSFS_VERSION checks / gates /
-#   AnyKernel kernel.string updated to v2.4.0.
-# - Driver-side 0002-SUSFS-v2.4.0-driver-KernelSU-Next-legacy.patch is NOT
-#   applied: BakaSU 516d3e87 + the 3 embedded chorusfruit driver patches
-#   already ship every SUSFS driver hook/command (SUSFS menu/Kconfig,
-#   setuid/umount hooks, AVC log spoofing, SHOW_VERSION/VARIANT/
-#   ENABLED_FEATURES, PRIORITY_UID_FILTER); only the susfs_compat.mk
-#   reviewed-source gate version string is bumped to v2.4.0.
-# - Low-RAM rev 2 (2GB LMK ladder 72/90/108/126/288/360 MB and dirty/
-#   watermark defaults) is unchanged.
-#
-# kernel-v19-bakasu-susfs230-inline (2026-11-09): v18 + stat.c fix.
-# v18 PASSED the susfs_compat.mk gate (the KSU "Y" fix worked) but FAILED
-# TO COMPILE at fs/stat.c: 'fname' and 'flags' undeclared in vfs_fstatat.
-# Root cause: the inline-hook script assumes the parameter is named "flags"
-# (OnePlus tree); RMX1805 uses mainline "flag", so the script's fname
-# declaration anchor never matched while the ksu_handle_stat block was
-# inserted anyway. This build adds a fix-up step after the inline-hook
-# script: declare fname in vfs_fstatat and use &flag in the call. Only
-# stat.c failed in v18; all other files compiled. BakaSU 516d3e87, SUSFS
-# 2.3.0 inline hook, NO MANUAL_HOOK, enforcing cmdline, pstore, low-RAM.
-# v17's DEBUG output found it: CONFIG_KSU=[Y] (UPPERCASE) in the sub-make,
-# but the gate tests for lowercase "y" -- condition 3 fails every time.
-# Everything else is correct (VERSION 4.9, ARM64 y, KALLSYMS_ALL y, KSU_SRC
-# and marker path right). This build (a) accepts "Y" as well as "y" for
-# CONFIG_KSU in the gate, and (b) fixes the hunk header (+14,23 -> +14,28)
-# -- my 5 debug lines made the hunk 28 lines, the stale header truncated
-# the tail and dropped the final `endif` ("missing 'endif'" at line 37).
-# DEBUG lines kept. BakaSU 516d3e87, SUSFS 2.3.0 inline hook, NO MANUAL_HOOK,
-# enforcing cmdline, pstore, low-RAM. Manager: BakaSU (spoofed).
-# The other LLM was right about one thing: my debug step instrumented the
-# wrong context (a top-level shell step, not the sub-make where the gate
-# runs). But its two specific guesses are WRONG for this tree -- verified
-# against the real files: (1) top Makefile line 484 DOES export VERSION
-# PATCHLEVEL, so they are visible in the sub-make; (2) KSU_SRC is assigned
-# at BakaSU Kbuild line 63, well before susfs_compat.mk is included at
-# line 192, so it is bound. This build puts $(info ...) diagnostics INSIDE
-# susfs_compat.mk itself, right before the gate, so the real build prints
-# the real bindings. Read the build log for the DEBUG lines -- the blank
-# one names the failing condition. No other change. BakaSU 516d3e87, SUSFS
-# 2.3.0 inline hook, NO MANUAL_HOOK, enforcing cmdline, pstore, low-RAM.
-# v15's debug step produced NO output and died at once -- my bug: it never
-# set ARCH=arm64, so `make defconfig` looked in arch/x86/configs/, failed,
-# and bash -e killed the script before any echo ran. This build only adds
-# `export ARCH=arm64` to the debug step. The gate itself is unchanged; the
-# debug output will now actually print. BakaSU 516d3e87, SUSFS 2.3.0 inline
-# hook, NO MANUAL_HOOK, enforcing cmdline, pstore, low-RAM. Manager: BakaSU.
-# v14 FAILED at susfs_compat.mk:35 again, even though the build log shows
-# the KALLSYMS_ALL .config fail-fast PASSED (so DEBUG_KERNEL was not the
-# cause -- v14's theory was wrong). This build adds a debug step before the
-# build that prints each of the 7 gate conditions separately, so the next
-# log names the failing one. No other change. Do NOT build a v16 until the
-# debug output is read. BakaSU 516d3e87, SUSFS 2.3.0 inline hook, NO
-# MANUAL_HOOK, enforcing cmdline, pstore, low-RAM. Manager: BakaSU (spoofed).
-# v13 FAILED TO BUILD (run 115442068352, step 13) at susfs_compat.mk:35 again,
-# even though the marker was written. Root cause: susfs_compat.mk also
-# requires CONFIG_KALLSYMS_ALL=y in .config, and KALLSYMS_ALL depends on
-# DEBUG_KERNEL && KALLSYMS. The pristine defconfig has KALLSYMS_ALL=y but
-# NO DEBUG_KERNEL, so `make defconfig` silently drops KALLSYMS_ALL and the
-# gate fails. This build adds CONFIG_DEBUG_KERNEL=y + CONFIG_KALLSYMS=y to
-# the defconfig (so KALLSYMS_ALL survives) and a .config fail-fast for it.
-# Nothing else changed. BakaSU 516d3e87, SUSFS 2.3.0 inline hook, NO
-# MANUAL_HOOK, enforcing cmdline, pstore, low-RAM. Manager: BakaSU (spoofed).
-# v12 FAILED at step 9 (marker step): "KernelSU/kernel/.susfs-4.9-auto-reviewed:
-# No such file or directory". My bug -- the workflow clones BakaSU into a dir
-# named "BakaSU", not "KernelSU" (chorusfruit uses KernelSU; v11/v12 use
-# BakaSU). The marker goes to BakaSU/kernel/.susfs-4.9-auto-reviewed, which
-# is drivers/kernelsu/ via the symlink and what susfs_compat.mk checks
-# ($(KSU_SRC)/.susfs-4.9-auto-reviewed). Nothing else changed.
-# BakaSU 516d3e87, SUSFS 2.3.0 inline hook, NO MANUAL_HOOK, enforcing
-# cmdline, pstore, low-RAM. Manager: BakaSU (spoofed).
-# v11 FAILED TO BUILD (run 115438576819, step 12): susfs_compat.mk:35
-# "BakaSU 4.9 automatic SELinux adaptation requires reviewed source
-# preparation." Root cause: the bakasu-selinux patch adds a gate requiring
-# KernelSU/kernel/.susfs-4.9-auto-reviewed to contain "lineage-4.9-auto-v1".
-# Chorusfruit writes it in check-susfs-4.9.sh --prepare; v11 never created
-# it. This build adds a step that verifies the prerequisites and writes the
-# marker after all source prep. Everything else is identical to v11.
-# BakaSU 516d3e87, SUSFS 2.3.0 inline hook, NO MANUAL_HOOK, enforcing
-# cmdline, pstore, low-RAM. Manager: BakaSU (spoofed).
-# INLINE HOOK method, from the chorusfruit OnePlus SDM845 project
-# (github.com/chorusfruit-233/OnePlus_SDM845_BakaSU_SUSFS, proven on
-# 4.9.337 -- same kernel version as RMX1805). This REPLACES the failed
-# v36-v40 line, which forced MANUAL_HOOK + SUSFS together (mutually
-# exclusive per the BakaSU guide, hence EDL). v11 uses NO MANUAL_HOOK:
-# the BakaSU driver's Kconfig choice "KernelSU Hooking Method" is set to
-# CONFIG_KSU_SUSFS=y ("SUSFS Inline Hook"), which deselects MANUAL_HOOK
-# and TRACEPOINT_HOOK.
-#
-# Sources (all embedded as heredocs except the BakaSU driver, which is
-# cloned and pinned; nothing is fetched from the chorusfruit repo):
-# - BakaSU driver: github.com/Baka-SU/BakaSU, pinned commit
-#   516d3e87fbc986ccefdde2c2765f1700612441a9 ("ksuinit: make lint check
-#   happy"). This IS the commit chorusfruit reviewed (check-bakasu-4.9.py
-#   passes locally: "reviewed 4.9 integration unchanged, patch base
-#   c0c96a4087285ff82d71003d4186629de1c46b3c"). The pin itself is the
-#   verification, so the checker is not re-run at build time.
-# - Driver patches (chorusfruit, applied to the BakaSU clone):
-#   bakasu-selinux-4.9.patch, 648 lines / 25209 bytes,
-#   md5 5f739673dbeef95c03ecccd0e9013fe7 -- same as chorusfruit 2.3.0
-#   patch except the susfs_compat.mk SUSFS_VERSION gate is bumped to
-#   v2.4.0 for this build.
-#   bakasu-compat-4.9.patch, 217 lines, md5 74785fc4d5ec16d1b60048aa2c066811
-#   bakasu-susfs-sync-4.9.patch, 64 lines, md5 8a69fae40e7e7436124828bfdb0641e7
-#   (adds CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER; the other two are the
-#   4.9 automatic SELinux hook + compat shims.)
-# - Tree patch: v11-susfs240-rmx1805.patch, 5071 lines, 23 files,
-#   md5 7bd30a34bf098f945b931b56fe96d06a. Derived from the upstream
-#   0001-SUSFS-port-v2.4.0-to-Linux-4.9.patch (applies cleanly to ArcticFox
-#   head deaeb2ab) and adapted for BakaSU's inline-hook pipeline: the KSU
-#   hook changes that collide with the inline-hook script are dropped
-#   (fs/exec.c, fs/read_write.c, kernel/reboot.c; fs/open.c keeps only
-#   do_sys_open OPEN_REDIRECT; fs/stat.c keeps SUS_KSTAT but not the old
-#   manual hook wrapper; kernel/sys.c keeps priority-UID filtering and
-#   newuname spoof). New files: fs/susfs.c, include/linux/susfs.h,
-#   include/linux/susfs_def.h (SUSFS_VERSION v2.4.0). The driver-side
-#   0002 patch for vanilla KernelSU-Next legacy is not applied because
-#   BakaSU 516d3e87 + the three driver patches already implement it.
-#   Verified: all later patches (strip, inline hooks, bounded fix,
-#   preinit, low-RAM) still apply after this tree patch.
-# - Strip script: v11-strip-old-ksu-hooks.py, md5 ea8331ffd322a2bd3f5a8e0b83ae809b.
-#   The pristine RMX1805 tree already carries BakaSU MANUAL-HOOK calls
-#   committed in fs/exec.c, fs/open.c, fs/read_write.c, fs/stat.c and
-#   drivers/input/input.c. Those reference symbols the inline-hook driver
-#   does NOT define (ksu_handle_vfs_read, and the bool hooks
-#   ksu_execveat_hook / ksu_vfs_read_hook / ksu_input_hook), so keeping
-#   them breaks the link, and the inline-hook script skips any file
-#   containing "ksu_handle". The strip removes exactly those 10 old
-#   blocks (2 per file) and nothing else (SUSFS blocks are kept).
-# - Inline-hook script: susfs-inline-hook.sh, 368 lines,
-#   md5 587c41af9d3c33a401107a0f425f3105. Runs after the tree patch +
-#   strip; aborts on any failed section. Verified locally: all 11 files
-#   patched (exec.c, open.c, read_write.c, stat.c, namei.c static removal,
-#   input.c, hooks.c, services.c, reboot.c, sys.c, seccomp.h).
-# - ksu_sid fix: v11-ksud-bounded-fix.patch (v35's ksud-bounded-fix,
-#   md5 386c2cf436b581150e833092a018e8a0). The pristine tree's
-#   security/selinux/hooks.c resolves "u:r:su:s0" into ksu_sid (v34 bug);
-#   ksud runs as u:r:ksu:s0, so without this ksud never starts. The
-#   inline-hook script detects the block already exists and does not
-#   re-add it, so this fix is still required.
-# - Tree preinit/module patch: bakasu-preinit-module-4.9.patch, 104 lines,
-#   md5 e1701c8440176becb49817e69ff19186. NOTE: this is a TREE patch
-#   (fs/exec.c, kernel/module.c), applied after the inline-hook script
-#   (it anchors on the script's exec.c additions). Verified locally.
-# - Defconfig: CONFIG_KSU=y + CONFIG_KSU_SUSFS=y (inline-hook choice)
-#   + SUS_PATH, SUS_MOUNT, SUS_KSTAT, SPOOF_UNAME,
-#   SPOOF_CMDLINE_OR_BOOTCONFIG, OPEN_REDIRECT, SUS_MAP, ENABLE_LOG,
-#   HIDE_KSU_SUSFS_SYMBOLS, PRIORITY_UID_FILTER (all =y). NO
-#   CONFIG_KSU_MANUAL_HOOK, NO CONFIG_KSU_TRACEPOINT_HOOK. NO
-#   CONFIG_KSU_SUSFS_TRY_UMOUNT and NO CONFIG_KSU_SUSFS_SUS_MEMFD --
-#   neither exists in this BakaSU/SUSFS version (TRY_UMOUNT is only
-#   #defines in susfs.h; SUS_MEMFD is absent entirely). Verified locally:
-#   make defconfig resolves all of them, MANUAL_HOOK and TRACEPOINT_HOOK
-#   stay unset.
-# - Low-RAM tweaks, pstore fix, GCC 9.4 toolchain, enforcing patch_cmdline
-#   (androidboot.selinux=permissive -> enforcing, after split_boot) and
-#   AnyKernel3 packing are reused verbatim from v35 (RMX1805-proven).
-#   NO buildvariant patch. Manager: BakaSU manager (spoofed, ships with
-#   BakaSU). Fallback if v11 does not boot: v3 (backslashxx + SUSFS,
-#   proven) or v35 (sidex15 KSU-Next + SUSFS, proven).
-#
-
 name: Build RMX1805 Kernel (BakaSU + SUSFS inline-hook)
 
 on:
@@ -236,7 +33,6 @@ concurrency:
   group: kernel-${{ github.ref }}
   cancel-in-progress: true
 
-# "shell: bash" runs every step with -eo pipefail.
 defaults:
   run:
     shell: bash
@@ -254,12 +50,6 @@ jobs:
         env:
           BAKASU_CHOICE: ${{ inputs.bakasu || 'latest' }}
         run: |
-          # KNOWN_GOOD is the newest BakaSU commit this port was compiled
-          # against (2027-01-01). "latest" applies the port on top of the dev
-          # branch with a 3-way merge and falls back to KNOWN_GOOD if it does
-          # not apply (the Build step also falls back if it does not compile).
-          # New SUSFS UID filter commands are left out: the in-tree SUSFS is
-          # v2.4.0 and does not have them.
           KNOWN_GOOD=e2a78aaaa089afe856797f5606aef766834a5ef3
           cat > /tmp/bakasu-port-4.9.patch <<'PORTEOF'
           diff --git a/kernel/Kconfig b/kernel/Kconfig
@@ -637,20 +427,6 @@ jobs:
       - name: Apply SUSFS 2.4.0 tree patch (ported to RMX1805) + defconfig
         run: |
           cat > /tmp/v11-susfs240-rmx1805.patch <<'PATCHEOF'
-          SUSFS v2.4.0 tree patch for RMX1805 ArcticFox (Linux 4.9), adapted for
-          BakaSU inline-hook integration.
-
-          Derived from 0001-SUSFS-port-v2.4.0-to-Linux-4.9.patch (clean apply on
-          ArcticFox head deaeb2ab). KSU hook changes that collide with BakaSU's
-          inline-hook script are dropped so that the existing strip + inline-hook
-          pipeline keeps ownership of fs/exec.c, fs/open.c (faccessat), fs/stat.c
-          (vfs_fstatat), fs/read_write.c and kernel/reboot.c hooks. fs/open.c keeps
-          the 2.4.0 do_sys_open OPEN_REDIRECT logic; fs/stat.c keeps the 2.4.0
-          SUS_KSTAT logic; kernel/sys.c keeps the 2.4.0 priority/ioprio filtering
-          and newuname spoof changes. New files: fs/susfs.c, include/linux/susfs.h,
-          include/linux/susfs_def.h (SUSFS_VERSION v2.4.0).
-
-          ---
           diff --git a/block/ioprio.c b/block/ioprio.c
           index 284bdfa3aacfc348eb59288ed42928bac7d337b6..3c378b5383e6bdb80f6596f05ad8e402fbd9c62d 100644
           --- a/block/ioprio.c
@@ -5715,10 +5491,6 @@ jobs:
           grep -q '#define SUSFS_VERSION "v2.4.0"' include/linux/susfs.h || { echo "ERROR: SUSFS_VERSION is not v2.4.0" >&2; exit 1; }
           test -f fs/susfs.c || { echo "ERROR: fs/susfs.c missing after patch" >&2; exit 1; }
           test -f include/linux/susfs_def.h || { echo "ERROR: susfs_def.h missing after patch" >&2; exit 1; }
-          # --- defconfig: BakaSU inline-hook + SUSFS options ---
-          # (tree already ships CONFIG_KSU=y; NO MANUAL_HOOK, NO
-          # TRACEPOINT_HOOK, NO TRY_UMOUNT, NO SUS_MEMFD -- none of those
-          # exist as options in this BakaSU/SUSFS version.)
           DEFCONFIG="arch/arm64/configs/RMX1805_ArcticFox-KSU_defconfig"
           for OPT in CONFIG_DEBUG_KERNEL CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP CONFIG_KSU_SUSFS_ENABLE_LOG CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER CONFIG_KSU_MANUAL_HOOK CONFIG_KSU_TRACEPOINT_HOOK; do
             sed -i "/^$OPT=/d; /^# $OPT is not set/d" "$DEFCONFIG"
@@ -5752,31 +5524,8 @@ jobs:
 
       - name: Strip old manual-hook KSU blocks (pristine tree carries them)
         run: |
-          # The pristine tree already has BakaSU MANUAL-HOOK calls committed
-          # in 5 files. They reference symbols the inline-hook driver does
-          # NOT define (ksu_handle_vfs_read, ksu_execveat_hook,
-          # ksu_vfs_read_hook, ksu_input_hook) -- keeping them breaks the
-          # link -- and the inline-hook script skips any file containing
-          # "ksu_handle". Remove exactly those 10 old blocks (2 per file);
-          # SUSFS blocks are kept (the strip refuses any block containing
-          # "susfs").
           cat > /tmp/strip-old-ksu-hooks.py <<'STRIPEOF'
           #!/usr/bin/env python3
-          """Strip the old MANUAL-HOOK-era KSU blocks from 5 RMX1805 tree files.
-
-          The pristine RMX1805 tree (HEAD edccf14e) already carries BakaSU manual-hook
-          calls committed in fs/exec.c, fs/open.c, fs/read_write.c, fs/stat.c and
-          drivers/input/input.c. Those reference symbols the BakaSU INLINE-hook driver
-          does NOT define (ksu_handle_vfs_read, and the bool hooks ksu_execveat_hook /
-          ksu_vfs_read_hook / ksu_input_hook), so keeping them breaks the link, and
-          they lack the SUSFS logic the inline-hook script adds. The inline-hook
-          script skips any file containing "ksu_handle", so these old blocks must be
-          removed BEFORE running it.
-
-          Rule: remove a `#ifdef CONFIG_KSU` block (exact macro, optional leading
-          whitespace) whose body contains an old manual-hook identifier AND contains
-          no "susfs" (so SUSFS/tree-patch blocks are never touched).
-          """
           import re
           import sys
 
@@ -5804,9 +5553,7 @@ jobs:
               i = 0
               removed = 0
               while i < len(lines):
-                  # Match a line that is exactly "#ifdef CONFIG_KSU" (allow leading ws).
                   if re.match(r"^[ \t]*#ifdef CONFIG_KSU[ \t]*$", lines[i]):
-                      # Find the matching #endif (no nesting of CONFIG_KSU inside).
                       j = i + 1
                       depth = 1
                       while j < len(lines) and depth > 0:
@@ -5816,18 +5563,14 @@ jobs:
                           elif re.match(r"^[ \t]*#endif", s):
                               depth -= 1
                           j += 1
-                      # j is now one past the matching #endif (or EOF).
                       block = "".join(lines[i:j])
                       body = "".join(lines[i + 1:j - 1])
                       if any(x in body for x in OLD_IDS) and "susfs" not in body.lower():
-                          # Remove the whole block. Also drop one adjacent blank line
-                          # after it if present (keeps the file tidy, not required).
                           removed += 1
                           i = j
                           if i < len(lines) and lines[i].strip() == "":
                               i += 1
                           continue
-                      # Not an old block: keep it verbatim.
                       out.extend(lines[i:j])
                       i = j
                   else:
@@ -5843,7 +5586,6 @@ jobs:
               print(f"{rel}: removed {n} block(s)")
               total += n
           print(f"total removed: {total}")
-          # Self-check: no old identifiers may remain in these files.
           bad = []
           for rel in FILES:
               with open(rel) as f:
@@ -5870,22 +5612,6 @@ jobs:
         run: |
           cat > /tmp/susfs-inline-hook.sh <<'HOOKEOF'
           #!/usr/bin/env bash
-          # SUSFS v2.4.0 inline-hook patcher for non-GKI kernels.
-          #
-          # Based on Patches/susfs_inline_hook_patches.sh from
-          # https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd
-          # (patch author: simonpunk @ Gitlab, backslashxx @ Github)
-          #
-          # Adapted for BakaSU on Linux 4.9:
-          #  - ksu_handle_sys_read() uses BakaSU's three-argument signature
-          #    (unsigned int fd, char __user **buf_ptr, size_t *count_ptr);
-          #  - the security/security.c section is dropped: BakaSU registers its
-          #    own LSM hooks and does not export ksu_bprm_check()/cred-based
-          #    ksu_handle_setuid();
-          #  - SELinux hide uses BakaSU's four-argument NonGKI automatic hook,
-          #    with the separate bakasu-selinux-4.9.patch; no GKI manual hook is added;
-          #  - any section that fails to apply aborts the build instead of
-          #    silently continuing.
           set -euo pipefail
 
           KERNEL_ROOT="${1:-.}"
@@ -5930,7 +5656,6 @@ jobs:
               fi
 
               case $i in
-              ## exec.c
               fs/exec.c)
                   echo "======================================"
 
@@ -5948,7 +5673,6 @@ jobs:
                   sed -i '/if (IS_ERR(filename))/i\#ifdef CONFIG_KSU_SUSFS\n\tbool is_su_session = false;\n#endif' fs/exec.c
                   sed -i '/return PTR_ERR(filename);/a\#ifdef CONFIG_KSU_SUSFS\n\tif (likely(susfs_is_current_proc_no_su()))\n\t\tgoto orig_flow;\n\tif (static_branch_likely(\&ksu_su_compat_enabled)) {\n\t\tif (static_branch_unlikely(\&susfs_is_sdcard_android_data_not_decrypted))\n\t\t\tis_su_session = !ksu_handle_execveat(\&fd, \&filename, \&argv, \&envp, \&flags);\n\t\telse\n\t\t\tis_su_session = !ksu_handle_execveat_sucompat(\&fd, \&filename, \&argv, \&envp, \&flags);\n\t}\norig_flow:\n#endif' fs/exec.c
 
-                  # Install the su fd only after exec succeeds, before filename is freed.
                   sed -i '/\/\* execve succeeded \*\//a\#ifdef CONFIG_KSU_SUSFS\n\tif (unlikely(is_su_session))\n\t\t(void)ksu_handle_post_execveat_sucompat(\&fd, \&filename, \&argv, \&envp, \&flags, \&retval);\n#endif' fs/exec.c
 
                   if grep -q '^[[:space:]]*(void)ksu_handle_post_execveat_sucompat' fs/exec.c &&
@@ -5961,7 +5685,6 @@ jobs:
 
                   echo "======================================"
                   ;;
-              ## open.c
               fs/open.c)
                   sed -i '/#include <linux\/compat.h>/a #ifdef CONFIG_KSU_SUSFS\n#include <linux\/susfs_def.h>\n#endif' fs/open.c
 
@@ -5991,7 +5714,6 @@ jobs:
 
                   echo "======================================"
                   ;;
-              ## read_write.c
               fs/read_write.c)
                   sed -i '/SYSCALL_DEFINE3(read,/i #ifdef CONFIG_KSU\nextern struct static_key_true ksu_is_init_rc_hook_enabled;\nextern __attribute__((cold)) int ksu_handle_sys_read(unsigned int fd,\n\t\t\tchar __user **buf_ptr, size_t *count_ptr);\n#endif' fs/read_write.c
                   if grep -q "ksys_read" "fs/read_write.c" >/dev/null 2>&1; then
@@ -6009,7 +5731,6 @@ jobs:
 
                   echo "======================================"
                   ;;
-              ## stat.c
               fs/stat.c)
                   if grep -q "unistd" "fs/stat.c" && ! grep -q "susfs_def.h" "fs/stat.c"; then
                       sed -i '/#include <asm\/unistd.h>/a\#ifdef CONFIG_KSU_SUSFS\n#include <linux\/susfs_def.h>\n#endif' fs/stat.c
@@ -6063,7 +5784,6 @@ jobs:
 
                   echo "======================================"
                   ;;
-              ## namei.c
               fs/namei.c)
                   if grep "static int filename_lookup" "fs/namei.c" ; then
                       sed -i 's/static int filename_lookup(int dfd, struct filename \*name, unsigned flags,/int filename_lookup(int dfd, struct filename *name, unsigned flags,/' fs/namei.c
@@ -6091,8 +5811,6 @@ jobs:
                   echo "======================================"
                   ;;
 
-              # drivers/ changes
-              ## input/input.c
               drivers/input/input.c)
                   sed -i '/^static void input_handle_event(struct input_dev \*dev,/i\#ifdef CONFIG_KSU\nextern struct static_key_true ksu_is_input_hook_enabled;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\n#endif\n' drivers/input/input.c
                   sed -i '/input_get_disposition(dev, type, code, \&value);/a\#ifdef CONFIG_KSU_SUSFS\n\tif (static_branch_unlikely(\&ksu_is_input_hook_enabled))\n\t\tksu_handle_input_handle_event(\&type, \&code, \&value);\n#endif\n' drivers/input/input.c
@@ -6107,8 +5825,6 @@ jobs:
                   echo "======================================"
                   ;;
 
-              # security/ changes
-              ## selinux/hooks.c
               security/selinux/hooks.c)
                   if grep "security_secid_to_secctx" "security/selinux/hooks.c"; then
                       echo "[-] Detected security_secid_to_secctx existed, security/selinux/hooks.c Patched!"
@@ -6125,9 +5841,6 @@ jobs:
                       fail "security/selinux/hooks.c patch failed for unknown reasons."
                   fi
 
-                  # Linux 4.9 uses BakaSU's automatic SELinux hook. The old
-                  # ksu_hide_setprocattr helper is not ABI-compatible with its current
-                  # four-argument handler; adding it here would duplicate the LSM hook.
                   if ! grep -q 'ksu_handle_selinux_setprocattr(struct task_struct \*p' \
                           drivers/kernelsu/feature/selinux_hide/selinux_hide_auto.c; then
                       fail "BakaSU's Linux 4.9 automatic SELinux hook is missing."
@@ -6139,7 +5852,6 @@ jobs:
 
                   echo "======================================"
                   ;;
-              ## selinux/ss/services.c
               security/selinux/ss/services.c)
                   if grep -q "selinux_state" "security/selinux/include/security.h" >/dev/null 2>&1; then
                       echo "[-] Kernel needn't selinux_state fix, Skipped."
@@ -6157,8 +5869,6 @@ jobs:
                   echo "======================================"
                   ;;
 
-              # kernel/ changes
-              ## reboot.c
               kernel/reboot.c)
                   sed -i '/SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,/i\
           #ifdef CONFIG_KSU_SUSFS\
@@ -6182,7 +5892,6 @@ jobs:
 
                   echo "======================================"
                   ;;
-              ## sys.c
               kernel/sys.c)
                   if grep -rq --include="*.c" --include="*.h" "ksu_handle_setresuid" "drivers/kernelsu/" >/dev/null 2>&1; then
 
@@ -6207,8 +5916,6 @@ jobs:
                   echo "======================================"
                   ;;
 
-              # include/ changes
-              ## linux/seccomp.h
               include/linux/seccomp.h)
                   echo "======================================"
 
@@ -6252,23 +5959,14 @@ jobs:
 
       - name: Fix stat.c flag/fname for RMX1805 (script expects OnePlus flags)
         run: |
-          # The inline-hook script's stat.c section assumes vfs_fstatat's
-          # parameter is named "flags" (OnePlus tree). RMX1805 uses mainline
-          # "flag", so the script's fname-declaration anchor
-          # "if ((flags & ..." never matches (sed silently does nothing)
-          # while the ksu_handle_stat block IS inserted, leaving `fname`
-          # and `flags` undeclared (v18 build error). Fix both here.
           python3 - <<'PYEOF'
           p = 'fs/stat.c'
           s = open(p).read()
-          # 1. Declare fname in vfs_fstatat, before the flag check.
           if 'struct filename *fname = NULL;' not in s:
               anchor = 'if ((flag & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |'
               assert s.count(anchor) == 1, 'flag anchor'
               s = s.replace(anchor,
                   '#ifdef CONFIG_KSU_SUSFS\n\tstruct filename *fname = NULL;\n#endif\n' + anchor, 1)
-          # 2. The script calls ksu_handle_stat(&dfd, &fname, &flags);
-          # RMX1805's variable is `flag`, not `flags`.
           old = 'ksu_handle_stat(&dfd, &fname, &flags)'
           assert s.count(old) == 1, 'ksu_handle_stat call'
           s = s.replace(old, 'ksu_handle_stat(&dfd, &fname, &flag)', 1)
@@ -6280,11 +5978,6 @@ jobs:
 
       - name: Fix init->ksu bounded transition (hooks.c su SID -> ksu SID)
         run: |
-          # v35: the tree's check_nnp_nosuid KSU bypass resolves "u:r:su:s0"
-          # (BakaSU-era) into ksu_sid, so init -> u:r:ksu:s0 is denied by
-          # security_bounded_transition and ksud never starts (v34 dmesg:
-          # 3x op=security_bounded_transition denied init -> ksu). Resolve
-          # the ksu SID, keep su as a fallback, allow either.
           grep -q 'security_secctx_to_secid("u:r:su:s0", strlen("u:r:su:s0"), &ksu_sid);' security/selinux/hooks.c || { echo "ERROR: expected hooks.c su-SID line not found (tree changed?)" >&2; exit 1; }
           cat > /tmp/ksud-bounded-fix.patch <<'KSUDBOUNDEDEOF'
           diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
@@ -6327,13 +6020,7 @@ jobs:
 
       - name: Apply bakasu-preinit-module tree patch (after inline-hook)
         run: |
-          # TREE patch (fs/exec.c, kernel/module.c). Anchors on the
-          # inline-hook script's exec.c additions, so it must run after it.
           cat > /tmp/bakasu-preinit-module-4.9.patch <<'PREINITEOF'
-          # Wire latest BakaSU preinit and module blacklist into the prepared 4.9 SUSFS kernel.
-          # Apply after susfs-inline-hook.sh. Preserve pre-load permission checks and
-          # retry the original init after a recoverable preinit exec failure.
-
           diff --git a/fs/exec.c b/fs/exec.c
           index e664837..10bacb0 100644
           --- a/fs/exec.c
@@ -6442,13 +6129,6 @@ jobs:
 
       - name: Write SUSFS 4.9 reviewed-source marker (susfs_compat.mk gate)
         run: |
-          # BakaSU's susfs_compat.mk (from the bakasu-selinux patch) refuses
-          # to build unless BakaSU/kernel/.susfs-4.9-auto-reviewed contains
-          # exactly "lineage-4.9-auto-v1". Chorusfruit writes it in
-          # check-susfs-4.9.sh --prepare after verifying the sources; v11
-          # never created it, so the build died at susfs_compat.mk:35.
-          # Verify the prerequisites first (same as the chorusfruit check),
-          # then write the marker.
           grep -qx '#define SUSFS_VERSION "v2.4.0"' include/linux/susfs.h || { echo "ERROR: SUSFS_VERSION is not v2.4.0 in susfs.h" >&2; exit 1; }
           for FN in ksu_handle_execveat_sucompat ksu_handle_faccessat ksu_handle_stat ksu_handle_sys_read ksu_handle_setresuid ksu_handle_sys_reboot ksu_handle_input_handle_event; do
             grep -rq "$FN" fs/ kernel/ drivers/input/ || { echo "ERROR: inline hook $FN missing from tree" >&2; exit 1; }
@@ -6458,26 +6138,6 @@ jobs:
           grep -qx 'lineage-4.9-auto-v1' BakaSU/kernel/.susfs-4.9-auto-reviewed || { echo "ERROR: marker file not written" >&2; exit 1; }
           echo "SUSFS 4.9 reviewed-source marker written"
 
-      # 2GB low-RAM tuning, corrected 2026-12-19 (rev 2, no ktweak.sh dependency):
-      # - staging LMK is the operative killer on this 4.9 tree: Android 11 lmkd
-      #   sees the in-kernel /sys/module/lowmemorykiller/parameters/minfree and
-      #   defers to it (use_inkernel_interface = has_inkernel_module).
-      # - minfree uses the 2GB-class ladder 72/90/108/126/288/360 MB. The old
-      #   values were 3GB-class (288/420 MB on the phone) or non-standard.
-      # - adj 0/100/200/300/900/950 matches Android oom_score_adj tiers.
-      # - swappiness default 100 is kept as a kernel-side default.
-      # - dirty defaults cut to 10% / 5% (~176 MB / ~88 MB on 1.76 GB) instead
-      #   of 20% / 10% (~352 MB / ~176 MB), to cut eMMC writeback stalls.
-      # - watermark_scale_factor 0 -> 20 gives kswapd a bigger low<->high gap
-      #   (this tree left it uninitialised = 0; mainline default is 10).
-      # - ZSMALLOC_STAT only exports /sys/kernel/debug/zsmalloc diagnostics.
-      # All of these are kernel DEFAULTS. lmkd and vendor boot scripts can
-      # overwrite them, so the lowram2gb module re-applies them after boot.
-      # Verify on device after flashing:
-      #   cat /sys/module/lowmemorykiller/parameters/minfree
-      #   cat /sys/module/lowmemorykiller/parameters/adj
-      #   cat /proc/sys/vm/swappiness /proc/sys/vm/dirty_ratio \
-      #       /proc/sys/vm/dirty_background_ratio /proc/sys/vm/watermark_scale_factor
       - name: Apply 2GB low-RAM tweaks
         run: |
           cat > /tmp/lowram-2gb-tweaks.patch <<'LOWRAMEOF'
@@ -6586,10 +6246,6 @@ jobs:
           git diff --stat | tail -8
       - name: Fix ili9881 gesture wake IRQ on suspend
         run: |
-          # The ili9881 touch driver disables its IRQ on suspend even when
-          # gesture wake is enabled. enable_irq_wake() only marks the IRQ as a
-          # wake source; without this guard, double-tap-to-wake cannot receive
-          # touch events after the screen turns off.
           cat > /tmp/ili9881-gesture-wake-irq.patch <<'TPIOEOF'
           diff --git a/drivers/input/touchscreen/ili9881_18663/platform.c b/drivers/input/touchscreen/ili9881_18663/platform.c
           --- a/drivers/input/touchscreen/ili9881_18663/platform.c
@@ -6617,18 +6273,44 @@ jobs:
           git apply /tmp/ili9881-gesture-wake-irq.patch
           grep -q 'if (!core_config->isEnableGesture)' drivers/input/touchscreen/ili9881_18663/platform.c
           echo "=== ili9881 gesture wake IRQ fix applied ==="
+      - name: Select gesture status register 0x0A before reading gesture code
+        run: |
+          cat > /tmp/dt2w-gesture-readctrl.patch <<'DT2WEOF'
+          diff --git a/drivers/input/touchscreen/ili9881_18663/core/gesture.c b/drivers/input/touchscreen/ili9881_18663/core/gesture.c
+          --- a/drivers/input/touchscreen/ili9881_18663/core/gesture.c
+          +++ b/drivers/input/touchscreen/ili9881_18663/core/gesture.c
+          @@ -433,6 +433,21 @@
+           	for(i = 0; i < 3; i++)
+           	{
+           		mdelay(50);
+          +		/* Select register 0x0A (gesture-code-ready status) before
+          +		 * reading it. Every other status poll in this driver
+          +		 * (core_config_check_cdc_busy(), core_config_get_key_info(),
+          +		 * etc in core/config.c) prefixes its status read with
+          +		 * protocol->cmd_read_ctrl (0xF6) plus the target
+          +		 * sub-register, and userspace.c's oppo_proc_gesture_write()
+          +		 * does the same (0xF6 0x0A) before re-arming gesture mode on
+          +		 * an already-suspended IC. This poll never sent that
+          +		 * select, so core_read() below was not guaranteed to
+          +		 * return the gesture-ready status at all. */
+          +		temp[0] = protocol->cmd_read_ctrl;
+          +		temp[1] = 0x0A;
+          +		if ((core_write(core_config->slave_i2c_addr, temp, 2)) < 0) {
+          +			ipio_err("write prepare gesture command error\n");
+          +		}
+           		temp[0] = 0x01;
+           		temp[1] = 0x0A;
+           		temp[2] = 0x05;
+          DT2WEOF
+          git apply --check /tmp/dt2w-gesture-readctrl.patch || { echo "ERROR: dt2w-gesture-readctrl.patch does not apply" >&2; exit 1; }
+          git apply --whitespace=nowarn /tmp/dt2w-gesture-readctrl.patch
+          grep -q 'write prepare gesture command error' drivers/input/touchscreen/ili9881_18663/core/gesture.c
+          echo "=== ili9881 gesture code read fix applied ==="
+
       - name: Fix pstore/ramoops (config + device tree, base only)
         run: |
           cat > /tmp/pstore-fix-v20.sh <<'SHEOF'
           #!/usr/bin/env bash
-          #
-          # pstore-fix-v20.sh - v20: base node ONLY. The project mode is gone:
-          # disabling the base ramoops node leaves NO ramoops device at all
-          # (drivers/of/platform.c creates only the first compatible node),
-          # so project mode could never work. See the v20 header.
-          #   ./pstore-fix-v20.sh            # enabled (default)
-          #   ./pstore-fix-v20.sh disabled   # turn pstore off, DT untouched
-          # Run from the kernel source root, BEFORE "make <defconfig>".
           set -euo pipefail
           MODE="${1:-enabled}"
           DEFCONFIG="arch/arm64/configs/RMX1805_ArcticFox-KSU_defconfig"
@@ -6636,8 +6318,6 @@ jobs:
           case "$MODE" in enabled|disabled) ;; *) echo "ERROR: mode must be enabled or disabled" >&2; exit 1 ;; esac
           [ -f "$DEFCONFIG" ] || { echo "ERROR: defconfig not found: $DEFCONFIG" >&2; exit 1; }
           echo "pstore-fix-v20: mode=$MODE (region is always base)"
-          # --- defconfig: delete the non-standard "#CONFIG_PSTORE_*" comment
-          # lines first (scripts/config does not recognise them), then set.
           sed -i '/^#CONFIG_PSTORE_/d' "$DEFCONFIG"
           if [ "$MODE" = "enabled" ]; then
             ./scripts/config --file "$DEFCONFIG" \
@@ -6665,13 +6345,11 @@ jobs:
             echo "pstore-fix-v20: done (pstore disabled, device tree untouched)"
             exit 0
           fi
-          # --- device tree: fix base node, DELETE project node ---
           command -v python3 >/dev/null || { echo "ERROR: python3 not found" >&2; exit 1; }
           python3 - "$DTS_DIR" <<'PY'
           import re, sys, pathlib
           dts_dir = pathlib.Path(sys.argv[1])
           REGION_SIZE = 0x100000
-          # base node (msm8953.dtsi, inside &reserved-memory)
           p = dts_dir / "msm8953.dtsi"
           s = p.read_text()
           m = re.search(r'ramoops@0x91400000\s*\{[^{}]*\};', s)
@@ -6699,7 +6377,6 @@ jobs:
           print("msm8953.dtsi: base ramoops node fixed (record 0x20000, console 0x40000, pmsg 0x20000, enabled)")
           print("--- edited base node ---")
           print(block)
-          # project node (sdm450-pmi632.dtsi): DELETE outright, never disable
           p = dts_dir / "sdm450-pmi632.dtsi"
           s = p.read_text()
           m = re.search(r'(?m)^[ \t]*pstore: ramoops@92100000\s*\{[^{}]*\};\r?\n', s)
@@ -6739,15 +6416,8 @@ jobs:
         run: |
           export ARCH=arm64
           GCC_DIR=$GITHUB_WORKSPACE/toolchain/gcc-9.4.0-nolibc/aarch64-linux/bin
-          # No ccache in v23 (removed at the user's call): CROSS_COMPILE
-          # points straight at the real toolchain, so every run compiles
-          # the whole kernel from scratch. Slower, but no cache directory,
-          # no third-party cache action, and no stale-cache doubt.
           export CROSS_COMPILE=$GCC_DIR/aarch64-linux-
           make RMX1805_ArcticFox-KSU_defconfig
-          # v20 fail-fast #2: prove the built .config carries pstore BEFORE
-          # the parallel build, so a config regression fails here loudly
-          # instead of uploading a kernel that silently has no pstore.
           PSTORE_CHOICE2="${{ inputs.pstore }}"
           if [ -z "$PSTORE_CHOICE2" ]; then PSTORE_CHOICE2="enabled"; fi
           if [ "$PSTORE_CHOICE2" = "enabled" ]; then
@@ -6758,15 +6428,11 @@ jobs:
             grep -q "^CONFIG_PSTORE_PMSG=y$" .config || { echo "ERROR: PSTORE_PMSG not y in .config after defconfig - pstore-fix did not reach defconfig" >&2; exit 1; }
           fi
           grep -q "^CONFIG_KALLSYMS_ALL=y$" .config || { echo "ERROR: KALLSYMS_ALL not y in .config (susfs_compat.mk needs it)" >&2; exit 1; }
-          # SUSFS fail-fast: the patch step forced these; prove they survived defconfig.
           grep -q "^CONFIG_KSU=y$" .config || { echo "ERROR: KSU not y in .config after defconfig" >&2; exit 1; }
           if grep -q "^CONFIG_KSU_MANUAL_HOOK=y$" .config; then echo "ERROR: MANUAL_HOOK must stay off (inline-hook method)" >&2; exit 1; fi
           if grep -q "^CONFIG_KSU_TRACEPOINT_HOOK=y$" .config; then echo "ERROR: TRACEPOINT_HOOK must stay off (inline-hook method)" >&2; exit 1; fi
           grep -q "^CONFIG_KSU_SUSFS=y$" .config || { echo "ERROR: SUSFS not y in .config after defconfig" >&2; exit 1; }
           grep -q "^CONFIG_KSU_SUSFS_SUS_KSTAT=y$" .config || { echo "ERROR: SUS_KSTAT not y in .config after defconfig" >&2; exit 1; }
-          # Host-tool guard: see v18 header. Build host tools serially
-          # first so parallel jobs do not race to rebuild fixdep, then
-          # prove fixdep is executable before the parallel build starts.
           make ARCH=arm64 -j1 scripts
           chmod +x scripts/basic/fixdep
           ls -l scripts/basic/fixdep
@@ -6783,7 +6449,7 @@ jobs:
                      -Idrivers/usb/gadget \
                      -Idrivers/platform/msm/ipa/ipa_v2 \
                      -Idrivers/platform/msm/ipa/ipa_clients"
-          
+
           }
           if ! build_kernel; then
             [ "$BAKASU_USED" != "$KNOWN_GOOD" ] || exit 1
@@ -6819,19 +6485,13 @@ jobs:
 
       - name: Pack AnyKernel3 zip
         run: |
-          # AnyKernel3 at 10a3586: last version with flash_dtbo() and
-          # lowercase-var backwards compat (user's proven anykernel.sh)
           git clone --quiet https://github.com/osm0sis/AnyKernel3.git anykernel3
           cd anykernel3
           git checkout -q 10a35863de9b7715da84e4d6186155423a5415b9
           rm -rf .git .github
           cp ../arch/arm64/boot/Image.gz-dtb .
           cat > anykernel.sh <<'AK3EOF'
-          ### AnyKernel3 Ramdisk Mod Script
-          ## osm0sis @ xda-developers
 
-          ### AnyKernel setup
-          # global properties
           properties() { '
           kernel.string=ArcticFox BakaSU (SUSFS v2.4.0 inline-hook) Enforcing Kernel for RMX1805/RMX1809/RMX1811
           do.devicecheck=1
@@ -6843,7 +6503,7 @@ jobs:
           device.name2=RMX1809
           device.name3=RMX1811
           supported.versions=9 - 14.1
-          '; } # end properties
+          '; }
 
           block=/dev/block/bootdevice/by-name/boot;
           is_slot_device=0;
@@ -6851,19 +6511,14 @@ jobs:
           patch_vbmeta_flag=auto;
           no_block_display=1;
 
-          # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
           . tools/ak3-core.sh;
 
-          # boot install
           split_boot;
 
-          # enforce SELinux: replace permissive token with enforcing (v27)
           patch_cmdline androidboot.selinux=permissive androidboot.selinux=enforcing;
 
-          # flash boot and dtbo (dtbo is skipped automatically if not bundled)
           flash_boot;
           flash_dtbo;
-          ## end boot install
           AK3EOF
           cd ..
           cd anykernel3
@@ -6884,8 +6539,6 @@ jobs:
           PROPEOF
           cat > lowram-module/service.sh <<'SVCEOF'
           #!/system/bin/sh
-          # 2GB tuning, applied after lmkd and vendor boot scripts have set their values.
-          # R is only used for off-device testing; it is empty on the phone.
           R="${R:-}"
           LOG="$R/data/adb/lowram2gb.log"
 
@@ -6893,7 +6546,6 @@ jobs:
           sleep "${SETTLE:-60}"
           exec >"$LOG" 2>&1
 
-          # All sizes are in KiB: Android's shell has 32-bit arithmetic.
           mem_kb=$(awk '/^MemTotal:/ {print $2}' "$R/proc/meminfo")
           if [ "$mem_kb" -gt 2300000 ]; then
             echo "MemTotal ${mem_kb} kB is not a 2GB device, nothing changed"
@@ -6907,8 +6559,6 @@ jobs:
             echo "$1: $old -> $(cat "$R$1")"
           }
 
-          # The ROM's set_zram.sh normally owns zram (50% of RAM, lz4). Never reset an
-          # active swap; only create one if nothing else has.
           ensure_zram() {
             sys="$R/sys/block/zram0"
             dev="/dev/block/zram0"
@@ -6950,8 +6600,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RMX1805-ArcticFox-BakaSU-SUSFS-Kernel-${{ github.sha }}
-          # Upload the payload directly (not a pre-made zip): GitHub zips the
-          # artifact once on download, so the downloaded file IS the flashable
-          # AnyKernel3 zip. No more zip-inside-zip.
           path: anykernel3/*
           retention-days: 14
